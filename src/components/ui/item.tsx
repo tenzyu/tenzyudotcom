@@ -31,13 +31,13 @@ function ItemSeparator({
 }
 
 const itemVariants = cva(
-  'group/item flex flex-wrap items-center rounded-md border border-transparent text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [a]:transition-colors [a]:hover:bg-accent/50',
+  'group/item flex flex-wrap items-center rounded-md border border-transparent text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [a]:transition-colors',
   {
     variants: {
       variant: {
         default: 'bg-transparent',
-        outline: 'border-border',
-        muted: 'bg-muted/50',
+        soft: 'bg-muted/50 border-border/40',
+        card: 'border-border/50 bg-card/70 hover:border-primary/30 hover:bg-accent/40 hover:shadow-sm transition-all duration-200',
       },
       size: {
         default: 'gap-4 p-4',
@@ -78,8 +78,8 @@ const itemMediaVariants = cva(
       variant: {
         default: 'bg-transparent',
         icon: "size-8 rounded-sm border bg-muted [&_svg:not([class*='size-'])]:size-4",
-        image:
-          'size-10 overflow-hidden rounded-sm [&_img]:size-full [&_img]:object-cover',
+        avatar:
+          "size-10 rounded-full border border-border/60 bg-primary/5 [&_img]:size-5",
       },
     },
     defaultVariants: {

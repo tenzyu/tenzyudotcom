@@ -10,7 +10,10 @@ type TimelineSectionProps = {
   description: string
 }
 
-export function SelfieSection({ title, description }: TimelineSectionProps) {
+export function SelfieGallerySection({
+  title,
+  description,
+}: TimelineSectionProps) {
   return (
     <section className="space-y-6">
       <SectionHeader title={title} description={description} />
@@ -19,7 +22,9 @@ export function SelfieSection({ title, description }: TimelineSectionProps) {
         {HOME_SELFIES.map((selfie) => (
           <Card
             key={selfie.id}
-            className="group border-border/40 hover:border-primary/50 mb-4 break-inside-avoid overflow-hidden p-0 transition-all hover:scale-105 hover:shadow-md"
+            variant="interactive"
+            className="group mb-4 break-inside-avoid overflow-hidden border p-0"
+            asChild
           >
             <a
               href={`https://x.com/FlawInAffection/status/${selfie.id}`}
