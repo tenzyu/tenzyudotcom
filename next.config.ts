@@ -1,6 +1,6 @@
+import { withIntlayerSync } from 'next-intlayer/server'
 import withBundleAnalyzer from '@next/bundle-analyzer'
 import createMDX from '@next/mdx'
-import createNextIntlPlugin from 'next-intl/plugin'
 
 import type { NextConfig } from 'next'
 
@@ -72,8 +72,8 @@ const withMDX = createMDX({
   },
 })
 
-const withNextIntl = createNextIntlPlugin()
-
-export default withBundleAnalyzer({
+const config = withBundleAnalyzer({
   enabled: process.env.ANALYZE === 'true',
-})(withNextIntl(withMDX(nextConfig)))
+})(withMDX(withIntlayerSync(nextConfig, { enableTurbopack: true })))
+
+export default config
