@@ -1,13 +1,13 @@
 import { useIntlayer } from 'next-intlayer/server'
-import { PageHeader } from '@/components/site/page-header'
-import { SectionHeader } from '@/components/site/section-header'
+import { PageHeader } from '@/components/site-ui/page-header'
+import { SectionHeader } from '@/components/site-ui/section-header'
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty'
-import type { PuzzleCategoryWithOgp } from './lib/get-puzzle-categories-with-ogp'
+import type { PuzzleCategoryWithOgp } from './lib/types'
 import { PuzzleTile } from './puzzle-tile'
 
 type PuzzlesPageContentProps = {

@@ -1,5 +1,5 @@
 import { useIntlayer } from 'next-intlayer/server'
-import { Content } from '@/components/site/content'
+import { Content } from '@/components/site-ui/content'
 import {
   Carousel,
   CarouselContent,
@@ -7,7 +7,7 @@ import {
   CarouselNext,
   CarouselPrevious,
 } from '@/components/ui/carousel'
-import type { TweetData } from '../_data/twitter'
+import type { TweetData } from '../data/twitter'
 
 import { TweetItem } from './twitter-carousel-client'
 

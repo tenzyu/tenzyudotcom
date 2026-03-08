@@ -3,13 +3,13 @@ import Image from 'next/image'
 import { useIntlayer } from 'next-intlayer/server'
 import { Suspense } from 'react'
 
-import { Content } from '@/components/site/content'
-import { ExternalLink } from '@/components/site/external-link'
+import { Content } from '@/components/site-ui/content'
+import { ExternalLink } from '@/components/site-ui/external-link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 
-import { ID_OSU } from '../_data/osu'
+import { ID_OSU } from './data/osu'
 import { getUser } from './lib'
 
 const LoadingComponent = () => {
