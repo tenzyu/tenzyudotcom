@@ -11,6 +11,9 @@ user-invocable: false
 Memory は「何を覚え続けるか」を定義する。
 記憶の寿命と保存先を分ける。
 
+特に、この repo では
+軽量な判断宣言と、具体的な失敗知・成功条件を分けて保持する。
+
 ## When to Apply
 
 この文書を読むのは次のとき。
@@ -84,7 +87,45 @@ repo 自体に埋め込まれた方針。
 - Guard 条件
 - tool boundary
 - known gaps と deferred decision
+- current code を precedent にしない宣言
 - 複数 task / 複数 route で再発した曖昧さへの恒久ルール
+
+ただし durable memory は 2 種類に分ける。
+
+### Harness Memory
+
+`docs/harness/*.md` は、軽量な decision record を保持する。
+
+- 何を標準とするか
+- 何を禁止するか
+- どの原理を優先するか
+- 既存コードの慣性をどこで止めるか
+
+full spec を維持する場所ではない。
+
+### Case Memory
+
+`docs/harness/cases/*.md` は、具体知の集積として扱う。
+
+- 何が失敗したか
+- なぜ失敗したか
+- どうすれば成功したか
+- どの分岐を検討し、何を捨てたか
+- 実装前インタビューで何が未確定だったか
+- current code に引っ張られると何を誤るか
+
+要するに、harness が rule を持ち、
+`cases` が case と evidence を持つ。
+
+### Repo-Specific Memory
+
+`docs/harness/repo-specific/*.md` は、
+この repo 固有の durable spec を扱う。
+
+- product goal
+- collection spec
+- repo 固有の architecture note
+- subsystem の operating model
 
 ここに残すべきでないもの:
 
@@ -124,12 +165,16 @@ owner の曖昧さが別 runtime 間で再発した場合も更新対象にす�
 
 次は durable memory にしない。
 
-- 単発の bug fix 手順
+- 再利用不能な単発の bug fix 手順
 - 一時的な workaround
 - 特定モデルだけに効く prompt trick
 - たまたま成功した探索順序
 - current code の偶然の形
 - 単一 route でしか通用しない naming の都合
+
+ただし、単発に見えても
+「なぜ失敗したか」「どうすれば成功したか」が今後の判断に効くなら、
+`docs/harness/cases` へ残す価値がある。
 
 ## Memory and Forgetting
 
