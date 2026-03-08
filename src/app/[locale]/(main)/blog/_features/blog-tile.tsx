@@ -4,8 +4,8 @@ import Link from 'next/link'
 
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
-import { formatDate } from '@/lib/blog/utils'
 import { cn } from '@/lib/utils'
+import { formatDate } from './lib'
 
 type BlogTileProps = {
   title: string

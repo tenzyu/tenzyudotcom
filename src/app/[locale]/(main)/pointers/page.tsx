@@ -2,9 +2,9 @@ import type { NextPageIntlayer } from 'next-intlayer'
 import { IntlayerServerProvider, useIntlayer } from 'next-intlayer/server'
 import { PageHeader } from '@/components/site/page-header'
 import { SectionHeader } from '@/components/site/section-header'
-import { DASHBOARD_DATA } from '@/data/pointers'
 import { createPageMetadata, resolvePageLocale } from '@/lib/intlayer/page'
-import { ActionLinkTile } from './_features/action-link-tile'
+import { DASHBOARD_DATA } from './_features/dashboard/data'
+import { ActionLinkTile } from './_features/dashboard/action-link-tile'
 
 export const dynamic = 'force-static'
 
