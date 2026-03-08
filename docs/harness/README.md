@@ -47,6 +47,7 @@ harness 自体の review や extension では
 | file placement を決めたい | `references/structure.md` |
 | unsafe な変更を避けたい | `references/guard.md` |
 | Intlayer / tool / dependency の境界を決めたい | `references/tools.md` |
+| editorial の `source / content / contract / assemble / storage` 境界を決めたい | `references/tools.md` |
 | docs に何を残すか決めたい | `references/memory.md` |
 | まだ定義されていない論点を確認したい | `known-gaps.md` |
 | editorial gateway / source / assemble をどう置くか決めたい | `references/structure.md` |
@@ -112,6 +113,16 @@ harness は full spec の置き場ではない。
 - どの分岐を捨てたか
 
 を集積し、必要ならそこから再利用可能な最小ルールだけを harness に昇格する。
+
+## Precedent Stop Declaration
+
+この repo では、harness に書くのは意思決定 ADR だけに絞ることでメンテナンスコストを抑える。
+それでも現状コードが勝手に「真のソース」と見なされてしまう誘惑があるため、
+意図的に既存コードへの従属を止める必要があるときは、それを宣言する。
+たとえば「この段階の feature 配置は歴史的な convenience であり、新ルールに従うこと」という観点を harness に記述するか、
+該当ケースを `docs/harness/cases` に残し、そこから分岐した新たなルールを `docs/harness/references` に昇格させる。
+
+この宣言をすることで、AI には「既存コードを precedent として使わない」「harness が現行のルール」だと明示できる。
 
 ## Harness Review
 
