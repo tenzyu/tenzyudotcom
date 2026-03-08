@@ -1,10 +1,16 @@
 {
 	"folders": [
 		{
+			"path": "../src/app/[locale]/(admin)"
+		},
+		{
 			"path": "../docs"
 		},
 		{
 			"path": "../src/app/[locale]/(main)"
+		},
+		{
+			"path": "../src"
 		},
 		{
 			"path": ".."
