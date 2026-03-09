@@ -13,7 +13,33 @@ const FrontmatterSchema = z.object({
   read_when: z.array(z.string().refine(isJapanese, "read_when items must contain Japanese")),
   skip_when: z.array(z.string().refine(isJapanese, "skip_when items must contain Japanese")).optional(),
   "user-invocable": z.boolean().optional(),
+  "execution-ready": z.boolean().optional(),
 });
+
+const EXECUTION_READY_REQUIRED_SECTIONS = [
+  "Goal",
+  "Scope",
+  "Deliverables",
+  "Task Breakdown",
+  "Subagent Contract",
+  "Verification",
+  "Completion Signal",
+] as const;
+
+const EXECUTION_READY_LIST_SECTIONS = [
+  "Deliverables",
+  "Subagent Contract",
+  "Verification",
+  "Completion Signal",
+] as const;
+
+const STALE_TAXONOMY_PATTERNS = [
+  { label: "docs/harness", pattern: /docs\/harness\b/ },
+  { label: "context.md", pattern: /\bcontext\.md\b/ },
+  { label: "structure.md", pattern: /\bstructure\.md\b/ },
+  { label: "guard.md", pattern: /\bguard\.md\b/ },
+  { label: "tools.md", pattern: /\btools\.md\b/ },
+] as const;
 
 async function* walk(dir: string): AsyncGenerator<string> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -55,12 +81,102 @@ async function validateFrontmatter(filepath: string): Promise<boolean> {
   return true;
 }
 
+function getSectionBody(content: string, heading: string): string | null {
+  const lines = content.split("\n");
+  const startIndex = lines.findIndex((line) => line.trim() === `## ${heading}`);
+
+  if (startIndex === -1) {
+    return null;
+  }
+
+  const bodyLines: string[] = [];
+  for (let index = startIndex + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line.startsWith("## ")) {
+      break;
+    }
+    bodyLines.push(line);
+  }
+
+  return bodyLines.join("\n").trim();
+}
+
+async function validateExecutionReadyPlan(filepath: string, content: string): Promise<boolean> {
+  if (!filepath.includes(`${path.sep}docs${path.sep}exec-plans${path.sep}active${path.sep}`)) {
+    return true;
+  }
+
+  const { data } = matter(content);
+  if (data["execution-ready"] !== true) {
+    return true;
+  }
+
+  let isValid = true;
+
+  for (const heading of EXECUTION_READY_REQUIRED_SECTIONS) {
+    const body = getSectionBody(content, heading);
+    if (!body) {
+      console.error(
+        `\x1b[31m[ERROR]\x1b[0m execution-ready plan is missing '## ${heading}' in ${path.relative(process.cwd(), filepath)}`,
+      );
+      isValid = false;
+    }
+  }
+
+  for (const heading of EXECUTION_READY_LIST_SECTIONS) {
+    const body = getSectionBody(content, heading);
+    if (!body) continue;
+
+    const hasBullet = body
+      .split("\n")
+      .some((line) => line.trim().startsWith("- ") || line.trim().startsWith("* "));
+
+    if (!hasBullet) {
+      console.error(
+        `\x1b[31m[ERROR]\x1b[0m execution-ready section '## ${heading}' must contain at least one bullet in ${path.relative(process.cwd(), filepath)}`,
+      );
+      isValid = false;
+    }
+  }
+
+  return isValid;
+}
+
 async function checkFreshness(filepath: string): Promise<void> {
   const stats = await fs.stat(filepath);
   const sixMonthsAgo = Date.now() - 1000 * 60 * 60 * 24 * 30 * 6;
   if (stats.mtimeMs < sixMonthsAgo) {
     console.warn(`\x1b[33m[WARN]\x1b[0m Stale document (> 6 months): ${path.relative(process.cwd(), filepath)}`);
   }
+}
+
+function shouldLintTaxonomy(filepath: string): boolean {
+  const relative = path.relative(process.cwd(), filepath);
+  return (
+    relative === "AGENTS.md" ||
+    relative === "docs/ARCHITECTURE.md" ||
+    relative === "docs/GUARDRAILS.md" ||
+    relative.startsWith(`docs${path.sep}workflows${path.sep}`)
+  );
+}
+
+async function validateTaxonomyVocabulary(filepath: string, content: string): Promise<boolean> {
+  if (!shouldLintTaxonomy(filepath)) {
+    return true;
+  }
+
+  let isValid = true;
+
+  for (const { label, pattern } of STALE_TAXONOMY_PATTERNS) {
+    if (pattern.test(content)) {
+      console.error(
+        `\x1b[31m[ERROR]\x1b[0m stale taxonomy reference '${label}' found in ${path.relative(process.cwd(), filepath)}`,
+      );
+      isValid = false;
+    }
+  }
+
+  return isValid;
 }
 
 async function lintMarkdownContent(filepath: string, content: string): Promise<boolean> {
@@ -126,11 +242,10 @@ async function lintMarkdownContent(filepath: string, content: string): Promise<b
 async function validateReachability() {
   const agentsMd = path.resolve(process.cwd(), "AGENTS.md");
   const docsDir = path.resolve(process.cwd(), "docs");
-  const promptsDir = path.resolve(process.cwd(), "prompts");
   
   const allMdFiles = new Set<string>();
   allMdFiles.add(agentsMd);
-  for (const dir of [docsDir, promptsDir]) {
+  for (const dir of [docsDir]) {
     try {
       for await (const filepath of walk(dir)) {
         if (filepath.endsWith(".md")) {
@@ -160,8 +275,8 @@ async function validateReachability() {
       continue;
     }
 
-    // Extract links: [text](link) or `/docs/...` or `/prompts/...` in backticks
-    const linkRegex = /\[.*?\]\((?!http)(.*?)\)|`(\/(?:docs|prompts)\/.*?)`/g;
+    // Extract links: [text](link) or `/docs/...` in backticks
+    const linkRegex = /\[.*?\]\((?!http)(.*?)\)|`(\/docs\/.*?)`/g;
     let match;
     while ((match = linkRegex.exec(content)) !== null) {
       let linkPath = match[1] || match[2];
@@ -244,12 +359,11 @@ async function validateReachability() {
 
 async function run() {
   const docsDir = path.resolve(process.cwd(), "docs");
-  const promptsDir = path.resolve(process.cwd(), "prompts");
   const agentsMd = path.resolve(process.cwd(), "AGENTS.md");
   let hasErrors = false;
 
   const filesToLint = [];
-  for (const dir of [docsDir, promptsDir]) {
+  for (const dir of [docsDir]) {
     try {
       for await (const filepath of walk(dir)) {
         if (filepath.endsWith(".md")) filesToLint.push(filepath);
@@ -264,7 +378,7 @@ async function run() {
   for (const filepath of filesToLint) {
     const isAgents = filepath === agentsMd;
 
-    // Frontmatter is mandatory only for docs/ and prompts/ (Agents.md doesn't have it by convention)
+    // Frontmatter is mandatory for docs/ markdowns. AGENTS.md is exempt by convention.
     if (!isAgents) {
       const fmOk = await validateFrontmatter(filepath);
       if (!fmOk) hasErrors = true;
@@ -275,6 +389,14 @@ async function run() {
     const content = await fs.readFile(filepath, "utf-8");
     const contentOk = await lintMarkdownContent(filepath, content);
     if (contentOk) hasErrors = true; // lintMarkdownContent returns true if errors found
+
+    const taxonomyOk = await validateTaxonomyVocabulary(filepath, content);
+    if (!taxonomyOk) hasErrors = true;
+
+    if (!isAgents) {
+      const executionReadyOk = await validateExecutionReadyPlan(filepath, content);
+      if (!executionReadyOk) hasErrors = true;
+    }
   }
 
   console.log("Linting reachability and orphan detection...");
