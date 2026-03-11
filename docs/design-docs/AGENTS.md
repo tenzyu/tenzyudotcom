@@ -28,20 +28,27 @@ boundaries, and automated verification to maintain high technical integrity.
    - 1.4 [Local-first, Promote-later](#14-local-first-promote-later)
    - 1.5 [Directory Strictness](#15-directory-strictness)
    - 1.6 [Dependency Inversion Pattern](#16-dependency-inversion-pattern)
-   - 1.7 [Vertical Slice Architecture (VSA)](#17-vertical-slice-architecture-vsa-)
+   - 1.7 [Authored Content Management](#17-authored-content-management)
+   - 1.8 [Vertical Slice Architecture (VSA)](#18-vertical-slice-architecture-vsa-)
 2. [Security & Safety](#2-security-safety)
-   - 2.1 [Verification Guard](#21-verification-guard)
-   - 2.2 [Security: Env Parsing & Centralization](#22-security-env-parsing-centralization)
-   - 2.3 [Structural & Mutation Guards](#23-structural-mutation-guards)
-   - 2.4 [Security: Outbound Boundary & Zero Trust](#24-security-outbound-boundary-zero-trust)
+   - 2.1 [Security: Private Admin Editor](#21-security-private-admin-editor)
+   - 2.2 [Verification Guard](#22-verification-guard)
+   - 2.3 [Robust MDX Overwrite Protection](#23-robust-mdx-overwrite-protection)
+   - 2.4 [Security: Env Parsing & Centralization](#24-security-env-parsing-centralization)
+   - 2.5 [Structural & Mutation Guards](#25-structural-mutation-guards)
+   - 2.6 [Security: Outbound Boundary & Zero Trust](#26-security-outbound-boundary-zero-trust)
+   - 2.7 [Security: Thin Proxy Pattern](#27-security-thin-proxy-pattern)
 3. [Implementation](#3-implementation)
    - 3.1 [Separation of Logic and Presentation](#31-separation-of-logic-and-presentation)
-   - 3.2 [No Dirty Code Policy](#32-no-dirty-code-policy)
-   - 3.3 [Bundle & Discovery Hygiene](#33-bundle-discovery-hygiene)
-   - 3.4 [Performance Optimization](#34-performance-optimization)
-   - 3.5 [Contract & Boundary Validation](#35-contract-boundary-validation)
-   - 3.6 [Composition Patterns](#36-composition-patterns)
-   - 3.7 [Next.js Routing Conventions](#37-next-js-routing-conventions)
+   - 3.2 [Use Proxy Instead of Middleware](#32-use-proxy-instead-of-middleware)
+   - 3.3 [No Dirty Code Policy](#33-no-dirty-code-policy)
+   - 3.4 [Bundle & Discovery Hygiene](#34-bundle-discovery-hygiene)
+   - 3.5 [Performance Optimization](#35-performance-optimization)
+   - 3.6 [Contract & Boundary Validation](#36-contract-boundary-validation)
+   - 3.7 [Composition Patterns](#37-composition-patterns)
+   - 3.8 [AdminGate (Deferred Admin UI) Pattern](#38-admingate-deferred-admin-ui-pattern)
+   - 3.9 [Next.js Routing Conventions](#39-next-js-routing-conventions)
+   - 3.10 [Next.js 16 Proxy Convention](#310-next-js-16-proxy-convention)
 4. [UI & UX](#4-ui-ux)
    - 4.1 [Token-first Styling](#41-token-first-styling)
    - 4.2 [Accessibility by Default](#42-accessibility-by-default)
@@ -76,7 +83,7 @@ boundaries, and automated verification to maintain high technical integrity.
 3. **site shell**: `src/components/shell/` (サイトの骨格)
 4. **site-ui component**: `src/components/site-ui/` (汎用プレゼンテーション部品)
 5. **pure shared logic**: `src/lib/`, `src/config/` (クロスルートの純粋ロジック・設定)
-6. **authored content**: `src/content/` (MDX 等の人間が管理するコンテンツ)
+6. **authored content**: `storage/` 配下（`blog/*.mdx`, `editorial/*.json` 等）の人間が管理し Vercel Blob と同期するデータ
 
 **Incorrect:**
 
@@ -272,7 +279,40 @@ export async function Component(){
 }
 ```
 
-### 1.7 Vertical Slice Architecture (VSA) <a id="17-vertical-slice-architecture-vsa-"></a>
+### 1.7 Authored Content Management <a id="17-authored-content-management"></a>
+
+**Impact: HIGH**
+
+> プログラム（Code）と人間が管理するデータ（Data）を物理的に分離し、デプロイなしでのコンテンツ更新を可能にする。
+
+プログラムのソースコード（`src/`）の中に、人間が随時更新するコンテンツ定数（`*_SOURCE_ENTRIES` 等）を直接保持しない。これらは物理的に分離し、適切なストレージ層で管理する。
+
+- **Storage Separation**: コンテンツは `storage/` 配下（`editorial/*.json`, `blog/*.mdx` 等）に集約する。
+- **Contract First**: データの構造は `src/app/.../_features/*.contract.ts` 等で Zod を用いて厳格に定義し（JSON）、または MDX フロントマターのバリデーターを通じて、読み込み時に必ず整合性を確認する。
+- **Environment Transparency**: 開発時はローカルのファイルを、本番時はクラウドストレージ（Vercel Blob）を透過的に利用する。
+- **Synchronicity**: クラウドとローカルのデータは、専用の同期スクリプト（`scripts/sync-storage.ts`）を介して手動で同期可能にする。
+
+**Incorrect:**
+
+```typescript
+// src/ 配下のドメインファイルに、人間が編集するデータをハードコードする
+export const MY_LINKS = [
+  { name: 'X', url: 'https://x.com/...' },
+  // 編集のたびに Git コミットと再デプロイが必要になる
+]
+```
+
+**Correct:**
+
+```typescript
+// src/ 配下には「型」と「バリデーション」のみを置く
+export type MyLink = { name: string; url: string }
+
+// データはストレージから動的に読み込む
+const { collection } = await editorialRepository.loadState('links')
+```
+
+### 1.8 Vertical Slice Architecture (VSA) <a id="18-vertical-slice-architecture-vsa-"></a>
 
 **Impact: HIGH**
 
@@ -304,7 +344,64 @@ src/app/[locale]/.../route/_features/
 
 ## 2. Security & Safety <a id="2-security-safety"></a>
 
-### 2.1 Verification Guard <a id="21-verification-guard"></a>
+### 2.1 Security: Private Admin Editor <a id="21-security-private-admin-editor"></a>
+
+**Impact: HIGH**
+
+> 自信のみが利用する管理画面の安全性を、セッション署名とパスバリデーションで担保する。
+
+自分専用の編集画面（`/editor`）において、不正アクセス、セッション改ざん、およびファイルシステムへの意図しない操作を防ぐ。
+
+## Session Management
+
+セッションは、環境変数 `EDITOR_SESSION_SECRET` を用いた HMAC-SHA256 署名付き Cookie で管理する。
+
+- **HttpOnly & SameSite=Lax**: クライアントサイドスクリプトからのアクセスを防ぎ、CSRF リスクを低減する。
+- **TTL**: 適切な有効期限（例: 14日間）を設定し、期限切れのセッションを無効化する。
+- **Constant-time Comparison**: `timingSafeEqual` を使用して、タイミング攻撃による署名検証の回避を防ぐ。
+
+## Input Validation & Sanitization
+
+外部からの入力（特にパスに関連するもの）は常に危険であると見なし、サニタイズを行う。
+
+- **Zod Schema**: すべての Server Actions で入力を Zod で検証し、許可された `collectionId` のみを処理する。
+- **Path Sanitization**: ファイル名やパスを生成する際、`path.basename` 等を使用してディレクトリトラバーサルを防ぐ。
+
+## Overwrite Protection (Optimistic Concurrency Control)
+
+複数端末からの同時編集による「後勝ち」上書きを防ぐため、バージョンチェックを行う。
+
+- **Hash-based Versioning**: ロード時のコンテンツのハッシュ（SHA-256）を `expectedVersion` として保持し、保存時に現在のストレージ上のハッシュと比較する。
+- **MDX support**: JSON コレクションだけでなく、MDX（Blog）に対しても全文ハッシュによる競合検出を適用する。
+
+**Incorrect:**
+
+```tsx
+// 認証なし、または入力をそのままファイル名に使用
+export async function saveAction(id: string, content: string) {
+  await writeFile(`./storage/${id}.json`, content);
+}
+```
+
+**Correct:**
+
+```tsx
+// 認証を確認し、パスをサニタイズし、バージョンをチェックする
+export async function saveAction(unsafeId: string, content: string, expectedVersion?: string) {
+  await requireAdminSession();
+  const id = CollectionIdSchema.parse(unsafeId);
+  const safePath = join(STORAGE_DIR, `${basename(id)}.json`);
+  
+  const current = await readFile(safePath);
+  if (expectedVersion && createHash(current) !== expectedVersion) {
+    throw new ConflictError();
+  }
+  
+  await writeFile(safePath, content);
+}
+```
+
+### 2.2 Verification Guard <a id="22-verification-guard"></a>
 
 **Impact: CRITICAL**
 
@@ -330,7 +427,47 @@ src/app/[locale]/.../route/_features/
 // 新しいロジックには必ず regression test を追加し、成功を証明する
 ```
 
-### 2.2 Security: Env Parsing & Centralization <a id="22-security-env-parsing-centralization"></a>
+### 2.3 Robust MDX Overwrite Protection <a id="23-robust-mdx-overwrite-protection"></a>
+
+**Impact: HIGH**
+
+> 複数セッションでの同時編集によるデータの消失（後勝ち）を確実に防ぐ。
+
+## Robust MDX Overwrite Protection
+
+MDX や JSON ファイルを直接編集するシステムにおいて、ロード時の状態と保存時の状態を比較し、競合を検知する。
+
+### Mechanism
+ファイル全体の内容から SHA-256 ハッシュを生成し、これを「バージョン」として扱う。クライアントは編集開始時のハッシュを `expectedVersion` として保持し、サーバーサイドでの保存実行直前に、現在のストレージ上の最新ハッシュと一致するかを確認する。
+
+**Incorrect:**
+
+```tsx
+// 無条件に上書き保存
+export async function saveBlogPost(slug, body) {
+  await writeFile(`./posts/${slug}.mdx`, body);
+}
+```
+
+**Correct:**
+
+```tsx
+// バージョン（ハッシュ）をチェックしてから保存
+export async function saveBlogPost(slug, body, expectedVersion) {
+  const current = await readFile(`./posts/${slug}.mdx`);
+  const currentHash = createHash(current);
+  
+  if (expectedVersion && currentHash !== expectedVersion) {
+    throw new Error('Version Conflict: The file has been modified elsewhere.');
+  }
+  
+  await writeFile(`./posts/${slug}.mdx`, body);
+}
+```
+
+Reference: [Security: Private Admin Editor (rules)](/docs/design-docs/rules/admin-editor-security.md)
+
+### 2.4 Security: Env Parsing & Centralization <a id="24-security-env-parsing-centralization"></a>
 
 **Impact: CRITICAL**
 
@@ -356,7 +493,7 @@ const apiKey = process.env.API_KEY;
 import { env } from "@/config/env.contract";
 ```
 
-### 2.3 Structural & Mutation Guards <a id="23-structural-mutation-guards"></a>
+### 2.5 Structural & Mutation Guards <a id="25-structural-mutation-guards"></a>
 
 **Impact: HIGH**
 
@@ -381,7 +518,7 @@ import { env } from "@/config/env.contract";
 // 修正対象のスコープにのみ集中して surgical な変更を行う
 ```
 
-### 2.4 Security: Outbound Boundary & Zero Trust <a id="24-security-outbound-boundary-zero-trust"></a>
+### 2.6 Security: Outbound Boundary & Zero Trust <a id="26-security-outbound-boundary-zero-trust"></a>
 
 **Impact: CRITICAL**
 
@@ -411,6 +548,62 @@ export async function myAction(unsafeId: string) {
   return await db.update(id, ...);
 }
 ```
+
+### 2.7 Security: Thin Proxy Pattern <a id="27-security-thin-proxy-pattern"></a>
+
+**Impact: HIGH**
+
+> パフォーマンス（爆速な遷移）と安全性（厳格な検証）を両立させるための役割分担を定義する。
+
+Next.js の `proxy.ts` (旧 Middleware) と Server Components 間の役割分担を最適化し、ユーザー体験と堅牢性を両立させる。
+
+## Principles
+
+1.  **Thin Proxy (Middleware層)**: 
+    *   **役割**: 高速な交通整理とコンテキストの付与。
+    *   **処理**: Cookie の「存在確認」や `x-pathname` の付与など、外部 I/O や重い計算（HMAC検証等）を伴わない軽量な処理のみを行う。
+    *   **理由**: エッジでの実行速度を最大化し、すべてのリクエストに対するオーバーヘッドを最小限に抑えるため。
+
+2.  **Strict Validation (Server Components層)**:
+    *   **役割**: データの保護と正当性の最終確認。
+    *   **処理**: `headers()` を呼び出した上での HMAC 署名検証や、必要に応じた DB 照会を行う。
+    *   **理由**: `headers()` の呼び出しにより Dynamic Rendering を強制し、キャッシュによる認可バイパスを防ぐとともに、改ざんされた Cookie を確実に排除するため。
+
+## Implementation
+
+**Incorrect:**
+
+```tsx
+// proxy.ts で重い署名検証を行う
+export function proxy(request: NextRequest) {
+  const token = request.cookies.get('session');
+  if (!verifyHmac(token, SECRET)) { // 低速
+    return NextResponse.redirect('/login');
+  }
+  return NextResponse.next();
+}
+```
+
+**Correct:**
+
+```tsx
+// proxy.ts (Middleware)
+export function proxy(request: NextRequest) {
+  const response = NextResponse.next();
+  response.headers.set('x-pathname', request.nextUrl.pathname);
+  // Cookieの有無だけ見て、詳細は SC に任せる
+  return response;
+}
+
+// Server Component / Logic
+export async function hasValidSession() {
+  const h = await headers(); // Dynamic Rendering を強制
+  const token = (await cookies()).get('session');
+  return verifyHmac(token, SECRET); // ここで厳密に検証
+}
+```
+
+Reference: [【Next.js】BetterAuth ログイン後の遷移を爆速にする「Thin Proxy」パターン](https://qiita.com/HakamataSoft/items/288fe1cfe03140af9178)
 
 ---
 
@@ -446,7 +639,36 @@ export default function Component() {
 }
 ```
 
-### 3.2 No Dirty Code Policy <a id="32-no-dirty-code-policy"></a>
+### 3.2 Use Proxy Instead of Middleware <a id="32-use-proxy-instead-of-middleware"></a>
+
+**Impact: HIGH**
+
+> Middleware は、Next.js 16 で推奨されていない。代わりに、Proxy を使用する。
+
+## Rule Title Here
+
+Brief explanation of the rule and why it matters.
+
+**Incorrect:**
+
+```tsx
+export function middleware() { }
+```
+
+**Correct:**
+
+```tsx
+import { multipleProxies, intlayerProxy } from "next-intlayer/proxy";
+import { customProxy } from "@utils/customProxy";
+
+export const proxy = multipleProxies([intlayerProxy, customProxy]);
+```
+
+References
+- [Next.js 16 Proxy](https://nextjs.org/docs/app/getting-started/proxy)
+- [Intlayer multipleProxy](https://intlayer.org/doc/environment/nextjs#optional-step-7-configure-proxy-for-locale-detection)
+
+### 3.3 No Dirty Code Policy <a id="33-no-dirty-code-policy"></a>
 
 **Impact: MEDIUM**
 
@@ -475,7 +697,7 @@ export default function CleanComponent() {
 }
 ```
 
-### 3.3 Bundle & Discovery Hygiene <a id="33-bundle-discovery-hygiene"></a>
+### 3.4 Bundle & Discovery Hygiene <a id="34-bundle-discovery-hygiene"></a>
 
 **Impact: HIGH**
 
@@ -500,7 +722,7 @@ import { a, b, c } from "@/features/notes"; // 全ての依存が読み込まれ
 import { a } from "@/features/notes/components/a";
 ```
 
-### 3.4 Performance Optimization <a id="34-performance-optimization"></a>
+### 3.5 Performance Optimization <a id="35-performance-optimization"></a>
 
 **Impact: HIGH**
 
@@ -527,7 +749,7 @@ const b = await getB();
 const [a, b] = await Promise.all([getA(), getB()]);
 ```
 
-### 3.5 Contract & Boundary Validation <a id="35-contract-boundary-validation"></a>
+### 3.6 Contract & Boundary Validation <a id="36-contract-boundary-validation"></a>
 
 **Impact: HIGH**
 
@@ -551,7 +773,7 @@ const data = await res.json() as UnsafeType;
 const data = MySchema.parse(await res.json());
 ```
 
-### 3.6 Composition Patterns <a id="36-composition-patterns"></a>
+### 3.7 Composition Patterns <a id="37-composition-patterns"></a>
 
 **Impact: HIGH**
 
@@ -576,7 +798,51 @@ Server Components でデータを取得し、Client Components にはシリア�
 </ClientParent>
 ```
 
-### 3.7 Next.js Routing Conventions <a id="37-next-js-routing-conventions"></a>
+### 3.8 AdminGate (Deferred Admin UI) Pattern <a id="38-admingate-deferred-admin-ui-pattern"></a>
+
+**Impact: HIGH**
+
+> SSG のパフォーマンスを損なうことなく、静的な公開ページに管理機能を統合する。
+
+## AdminGate (Deferred Admin UI) Pattern
+
+Next.js の `force-static`（完全静的生成）を維持しながら、ログイン済みの管理者に対してのみ編集 UI や機密データを動的に提供するためのパターン。
+
+### Why it matters
+公開ページの `dynamic = 'auto'` や `headers()` への依存は、ページ全体の静的最適化を解除してしまいます。AdminGate を使うことで、一般ユーザーには 100% 静的な HTML を返し、管理者のみが Hydration 後に API 経由で権限とデータを取得する「後載せ」の管理体験を実現できます。
+
+**Incorrect:**
+
+```tsx
+// ページ全体を動的にしてしまう（SSGが効かない）
+export default async function Page() {
+  const isAdmin = await checkAuth(); // サーバーサイドでCookieを参照
+  return (
+    <main>
+      {isAdmin && <Editor />}
+      <PublicContent />
+    </main>
+  );
+}
+```
+
+**Correct:**
+
+```tsx
+// ページは force-static のまま、クライアント側で「ゲート」を開く
+export default function Page() {
+  return (
+    <main>
+      <AdminGate>
+        <DeferredEditor /> {/* 管理者判定後に API からデータを取って表示 */}
+      </AdminGate>
+      <PublicContent />
+    </main>
+  );
+}
+```
+
+### 3.9 Next.js Routing Conventions <a id="39-next-js-routing-conventions"></a>
 
 **Impact: MEDIUM**
 
@@ -607,6 +873,47 @@ export default async function Page({ params }) {
   return <NotesList items={items} />;
 }
 ```
+
+### 3.10 Next.js 16 Proxy Convention <a id="310-next-js-16-proxy-convention"></a>
+
+**Impact: MEDIUM**
+
+> Middleware から Proxy への名称変更と、ヘッダー伝播の最適化。
+
+## Next.js 16 Proxy Convention
+
+Next.js 16 以降、従来の `middleware.ts` は `proxy.ts` へ名称変更され、役割がより明確化された。
+
+### Key Implementation Points
+- **ファイル名**: `src/proxy.ts` またはルートの `proxy.ts`。
+- **ヘッダーの伝播**: `intlayerProxy` 等の既存プロキシと共存させる場合、返却される `Response` オブジェクトに対してヘッダーを付与する必要がある。
+- **Thin Proxy**: プロキシ層では重い計算や I/O を避け、情報の「存在確認」や「付与」に徹する。
+
+**Incorrect:**
+
+```tsx
+// 古い規約
+// src/middleware.ts
+export function middleware(req) { ... }
+```
+
+**Correct:**
+
+```tsx
+// 新しい規約
+// src/proxy.ts
+import { intlayerProxy } from 'next-intlayer/proxy'
+
+export function proxy(request: NextRequest) {
+  const response = intlayerProxy(request);
+  response.headers.set('x-pathname', request.nextUrl.pathname);
+  return response;
+}
+
+export default proxy;
+```
+
+Reference: [Next.js Documentation - Proxy](https://nextjs.org/docs/app/getting-started/proxy)
 
 ---
 
@@ -928,11 +1235,9 @@ export default function Page() {
 
 ### 7.1 Quote the Path when you Use Commands <a id="71-quote-the-path-when-you-use-commands"></a>
 
-**Impact: Low**
+**Impact: LOW**
 
 > brief description of impact
-
-## Quote the Path on Commands
 
 bash でシンタックスエラーを出さないことを徹底する。
 
