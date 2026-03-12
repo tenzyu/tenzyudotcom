@@ -22,291 +22,81 @@ boundaries, and automated verification to maintain high technical integrity.
 ## Table of Contents
 
 1. [Foundations](#1-foundations)
-   - 1.1 [6-Layer Ownership Model](#11-6-layer-ownership-model)
-   - 1.2 [actions.ts Must Depend On Assemble And Session Only](#12-actions-ts-must-depend-on-assemble-and-session-only)
-   - 1.3 [Tool Boundary & Ownership](#13-tool-boundary-ownership)
-   - 1.4 [Path & Feature Semantics](#14-path-feature-semantics)
-   - 1.5 [Local-first, Promote-later](#15-local-first-promote-later)
-   - 1.6 [Directory Strictness](#16-directory-strictness)
-   - 1.7 [Dependency Inversion Pattern](#17-dependency-inversion-pattern)
-   - 1.8 [Authored Content Management](#18-authored-content-management)
-   - 1.9 [Vertical Slice Architecture (VSA)](#19-vertical-slice-architecture-vsa-)
+   - 1.1 [Dependency Inversion](#11-dependency-inversion)
+   - 1.2 [Tool Boundaries](#12-tool-boundaries)
+   - 1.3 [Authored Content Management](#13-authored-content-management)
+   - 1.4 [Feature Slice Structure](#14-feature-slice-structure)
+   - 1.5 [Promotion By Usage](#15-promotion-by-usage)
+   - 1.6 [Owner Placement Layers](#16-owner-placement-layers)
 2. [Security & Safety](#2-security-safety)
-   - 2.1 [Editor Auth Credentials Should Have A Single Owner](#21-editor-auth-credentials-should-have-a-single-owner)
-   - 2.2 [Security: Private Admin Editor](#22-security-private-admin-editor)
+   - 2.1 [Editor Write Safety](#21-editor-write-safety)
+   - 2.2 [Editor Session Boundary](#22-editor-session-boundary)
    - 2.3 [Verification Guard](#23-verification-guard)
-   - 2.4 [Server Actions Require Auth Even For Helper Actions](#24-server-actions-require-auth-even-for-helper-actions)
-   - 2.5 [Robust MDX Overwrite Protection](#25-robust-mdx-overwrite-protection)
+   - 2.4 [Proxy Boundary](#24-proxy-boundary)
+   - 2.5 [Server Actions Require Auth Even For Helper Actions](#25-server-actions-require-auth-even-for-helper-actions)
    - 2.6 [Structural & Mutation Guards](#26-structural-mutation-guards)
    - 2.7 [Security: Explicit Env Parsing & Centralization](#27-security-explicit-env-parsing-centralization)
    - 2.8 [Security: Outbound Boundary & Zero Trust](#28-security-outbound-boundary-zero-trust)
-   - 2.9 [Security: Thin Proxy Pattern](#29-security-thin-proxy-pattern)
 3. [Implementation](#3-implementation)
-   - 3.1 [No Page-Level Admin Collection Component](#31-no-page-level-admin-collection-component)
-   - 3.2 [Separation of Logic and Presentation](#32-separation-of-logic-and-presentation)
-   - 3.3 [Preserve Public UI Before Admin Convenience](#33-preserve-public-ui-before-admin-convenience)
-   - 3.4 [Use Proxy Instead of Middleware](#34-use-proxy-instead-of-middleware)
-   - 3.5 [AdminGate Is Stable Contract](#35-admingate-is-stable-contract)
-   - 3.6 [Editor Errors And Blog Saving Should Cross Boundaries Via Port](#36-editor-errors-and-blog-saving-should-cross-boundaries-via-port)
-   - 3.7 [Editor Collection Registration Contract](#37-editor-collection-registration-contract)
-   - 3.8 [No Dirty Code Policy](#38-no-dirty-code-policy)
-   - 3.9 [Avoid Route POST And Hard Reload For Inline Admin](#39-avoid-route-post-and-hard-reload-for-inline-admin)
-   - 3.10 [Bundle & Discovery Hygiene](#310-bundle-discovery-hygiene)
-   - 3.11 [Performance Optimization](#311-performance-optimization)
-   - 3.12 [Contract & Boundary Validation](#312-contract-boundary-validation)
-   - 3.13 [Locale Switcher Single Flow](#313-locale-switcher-single-flow)
-   - 3.14 [Composition Patterns](#314-composition-patterns)
-   - 3.15 [AdminGate (Deferred Admin UI) Pattern](#315-admingate-deferred-admin-ui-pattern)
-   - 3.16 [No Page-Level Collection Wrapper](#316-no-page-level-collection-wrapper)
-   - 3.17 [Next Intlayer Entrypoint Contract](#317-next-intlayer-entrypoint-contract)
-   - 3.18 [Next.js Routing Conventions](#318-next-js-routing-conventions)
-   - 3.19 [Next.js 16 Proxy Convention](#319-next-js-16-proxy-convention)
-   - 3.20 [Apply Dependency Inversion Before UI Assembly](#320-apply-dependency-inversion-before-ui-assembly)
-   - 3.21 [Do Not Change AdminGate Without Explicit Approval](#321-do-not-change-admingate-without-explicit-approval)
-   - 3.22 [Leaf Admin Affordance Is Better Than Large Admin Scope](#322-leaf-admin-affordance-is-better-than-large-admin-scope)
+   - 3.1 [File Role Contract](#31-file-role-contract)
+   - 3.2 [Editor Collection Registration](#32-editor-collection-registration)
+   - 3.3 [Editor Errors And Blog Saving Should Cross Boundaries Via Port](#33-editor-errors-and-blog-saving-should-cross-boundaries-via-port)
+   - 3.4 [Parse At Boundaries](#34-parse-at-boundaries)
+   - 3.5 [Apply DI Before UI Assembly](#35-apply-di-before-ui-assembly)
+   - 3.6 [Avoid Route POST And Hard Reload For Inline Admin](#36-avoid-route-post-and-hard-reload-for-inline-admin)
+   - 3.7 [Actions Mount Through Assemble](#37-actions-mount-through-assemble)
+   - 3.8 [Bundle Hygiene](#38-bundle-hygiene)
+   - 3.9 [Route Entrypoint Contracts](#39-route-entrypoint-contracts)
+   - 3.10 [Component Separation](#310-component-separation)
+   - 3.11 [Inline Admin Composition](#311-inline-admin-composition)
+   - 3.12 [Admin Gate Contract](#312-admin-gate-contract)
 4. [UI & UX](#4-ui-ux)
    - 4.1 [Token-first Styling](#41-token-first-styling)
-   - 4.2 [Accessibility by Default](#42-accessibility-by-default)
+   - 4.2 [Locale Switcher Single Flow](#42-locale-switcher-single-flow)
+   - 4.3 [Performance Optimization](#43-performance-optimization)
+   - 4.4 [Accessibility by Default](#44-accessibility-by-default)
+   - 4.5 [Composition Patterns](#45-composition-patterns)
 5. [Intelligence](#5-intelligence)
-   - 5.1 [Harness Engineering](#51-harness-engineering)
-   - 5.2 [i18n: Meaning vs Data Separation](#52-i18n-meaning-vs-data-separation)
-   - 5.3 [Memory Layers & Persistence](#53-memory-layers-persistence)
-   - 5.4 [Decision Priority Order](#54-decision-priority-order)
-   - 5.5 [Editor Role Separation](#55-editor-role-separation)
-   - 5.6 [Product Core Values](#56-product-core-values)
-   - 5.7 [Normative: Target over Current](#57-normative-target-over-current)
+   - 5.1 [Harness Memory Model](#51-harness-memory-model)
+   - 5.2 [Meaning Vs Data Separation](#52-meaning-vs-data-separation)
+   - 5.3 [Content Role Separation](#53-content-role-separation)
+   - 5.4 [Decision Policy](#54-decision-policy)
+   - 5.5 [Product Core Values](#55-product-core-values)
 6. [Reliability](#6-reliability)
    - 6.1 [Reliability: Metadata & i18n Safety](#61-reliability-metadata-i18n-safety)
    - 6.2 [Reliability: Fault Tolerance & Isolated Boundaries](#62-reliability-fault-tolerance-isolated-boundaries)
 7. [CLI](#7-cli)
-   - 7.1 [Quote the Path when you Use Commands](#71-quote-the-path-when-you-use-commands)
+   - 7.1 [Quote Path Commands](#71-quote-path-commands)
 
 ---
 
 ## 1. Foundations <a id="1-foundations"></a>
 
-### 1.1 6-Layer Ownership Model <a id="11-6-layer-ownership-model"></a>
+### 1.1 Dependency Inversion <a id="11-dependency-inversion"></a>
 
 **Impact: HIGH**
 
-> 全てのコードに一意の所有者を定義し、配置迷子（Dumping Ground）を根絶する。
+> UI と mount point から具体実装を剥がし、交換可能な境界を保つ。
 
-コードの「役割」や「構文」ではなく、「誰がその責任を持つか」に基づいて配置を決定する。
+## Dependency Inversion
 
-1. **local feature**: `src/app/.../_features/` (特定のルート専用)
-2. **promoted feature**: `src/features/` (複数ルートで再利用されるドメイン機能)
-3. **site shell**: `src/components/shell/` (サイトの骨格)
-4. **site-ui component**: `src/components/site-ui/` (汎用プレゼンテーション部品)
-5. **pure shared logic**: `src/lib/`, `src/config/` (クロスルートの純粋ロジック・設定)
-6. **authored content**: `storage/` 配下（`blog/*.mdx`, `editor/*.json` 等）の人間が管理し Vercel Blob と同期するデータ
+UI や application は具体実装ではなく port に依存し、infra がそれを実装する。  
+取得、保存、検証、整形を UI へ押し込まない。
 
-**Incorrect:**
-
-```text
-// 1箇所でしか使わないのに、最初から src/components/ に置いてしまう
-src/components/SpecificButton.tsx
-```
-
-**Correct:**
-
-```text
-// 使う場所の隣から始め、再利用の事実が出たら昇格（Promote）させる
-src/app/[locale]/.../_features/specific-button.tsx
-```
-
-### 1.2 actions.ts Must Depend On Assemble And Session Only <a id="12-actions-ts-must-depend-on-assemble-and-session-only"></a>
-
-**Impact: HIGH**
-
-> mount point である `actions.ts` が `*.infra.ts` に直接依存すると、dependency inversion の境界が崩れ、UI/application から infrastructure 実装が漏れ出す。
-
-`src/app/.../_features/actions.ts` は Server Action の mount point であり、入力検証、認可、画面遷移だけを担当するのがよいです。  
-取得・保存の実処理は `*.assemble.ts` の use case に委譲し、認証情報やセッション処理は `session.ts` に寄せます。`actions.ts` から `*.infra.ts` を直接 import しないのが実運用上の前提です。
-
-**Incorrect:**
+**Avoid:**
 
 ```tsx
-import { makeEditorRepository } from '@/lib/editor/editor.assemble'
-
-export async function saveBlogPostAction(formData: FormData) {
-  await makeEditorRepository().saveBlogPost(slug, frontmatter, body, version)
-}
-```
-
-**Correct:**
-
-```tsx
-import { makeSaveBlogPostUseCase } from './editor.assemble'
-
-export async function saveBlogPostAction(formData: FormData) {
-  const saveUseCase = makeSaveBlogPostUseCase()
-  await saveUseCase.execute(slug, frontmatter, body, version)
-}
-```
-
-### 1.3 Tool Boundary & Ownership <a id="13-tool-boundary-ownership"></a>
-
-**Impact: HIGH**
-
-> ツールの責務を明確にし、密結合による交換不可能性を防ぐ。
-
-それぞれの道具が担当する境界を厳守する。
-
-| Concern | Owner | Must NOT become |
-| :--- | :--- | :--- |
-| Localized meaning | Intlayer | fetch input registry / database |
-| Base UI | shadcn/ui | domain-aware features |
-| Presentation | `site-ui` | domain logic / workflow store |
-| Domain logic | `features/` | generic presentation library |
-
-**Incorrect:**
-
-```typescript
-// Intlayer の辞書ファイルに、外部 API の ID や URL を直接書き込む
-// shadcn の Button.tsx の中に、ブログ記事取得のロジックを書く
-```
-
-**Correct:**
-
-```typescript
-// 識別子は source.ts に置き、Intlayer と結合する
-// shadcn はプリミティブとして使い、Feature 側でラップしてビジネスロジックを載せる
-```
-
-### 1.4 Path & Feature Semantics <a id="14-path-feature-semantics"></a>
-
-**Impact: HIGH**
-
-> ファイルパスを一意の識別子として使い、探索コストを最小化する。
-
-ディレクトリ名は「技術分類」よりも「機能属性」を優先する。
-
-- **`_features/`**: ルート内スライス。
-- **`components/`**, **`hooks/`**, **`lib/`**: これらはトップレベルではなく、feature ディレクトリの内部を整理するために使う。
-- **Small Features Stay Flat**: ファイル数が 5 つ程度まではサブディレクトリを作らず、フラットに保つ。
-
-**Incorrect:**
-
-```text
-// ファイルが少ないのに最初から lib/ や components/ フォルダを掘る
-src/app/.../_features/
-  ├── components/
-  │   └── my-button.tsx
-  └── lib/
-      └── utils.ts
-```
-
-**Correct:**
-
-```text
-// まずはフラットに配置し、読み筋が分かれ始めてからフォルダを掘る
-src/app/.../_features/
-  ├── my-button.tsx
-  └── utils.ts
-```
-
-### 1.5 Local-first, Promote-later <a id="15-local-first-promote-later"></a>
-
-**Impact: HIGH**
-
-> 早期の抽象化を防ぎ、機能の独立性を高めることで変更の波及を抑える。
-
-再利用の「可能性」ではなく、実際の「再利用の事実」に基づいて共有化（Promote）を行う。
-まずは利用箇所の最も近く（route-local な `_features` 配下）に配置し、2箇所以上のルートで必要になった段階で `src/features` 等へ昇格させる。
-
-**Incorrect:**
-
-```tsx
-// 再利用されるかもしれないという理由で、最初から共通ディレクトリに置く
-// src/components/site-ui/SpecificFeatureButton.tsx
-```
-
-**Correct:**
-
-```tsx
-// まずは使う場所（ルート内）の近くに置く
-// src/app/[locale]/(main)/notes/_features/note-action-button.tsx
-```
-
-### 1.6 Directory Strictness <a id="16-directory-strictness"></a>
-
-**Impact: HIGH**
-
-> 構造を「技術分類」ではなく「変更責務（所有権）」で分けることで、影響範囲を自明にする。
-
-コンポーネントの配置先は、Next.js の構文（components/hooks等）よりも、変更責務の所有者を優先して決定する。
-
-1. **Route-local feature**: そのルート専用。 `_features/*` 配下に置く。
-2. **Shared feature**: 複数ルート。 `src/features/<domain>` に置く。
-3. **Site shell**: サイト全体の骨格。 `src/components/shell` に置く。
-4. **Site-ui component**: ドメイン知識を持たない汎用部品。 `src/components/site-ui` に置く。
-5. **Vendor UI**: デザインシステム本体。 `src/components/ui` に置く。
-
-**Incorrect:**
-
-```tsx
-// ドメイン知識（例: ブログのタグ）を持ったコンポーネントを site-ui に置く
-// src/components/site-ui/BlogTag.tsx
-```
-
-**Correct:**
-
-```tsx
-// ドメイン知識を持つなら Feature 配下に置く
-// src/features/blog/components/blog-tag.tsx
-```
-
-### 1.7 Dependency Inversion Pattern <a id="17-dependency-inversion-pattern"></a>
-
-**Impact: MEDIUM**
-
-> ロジックを外部実装（API, DB）から保護し、テストの容易性と交換可能性を高める。
-
-UI や mount point、外部ツールの都合に引きずられず、どこがロジックと状態と知識を所有するかを明確に分離する。
-
-**Incorrect:**
-
-```tsx
-// UI コンポーネントの中で直接取得・保存・バリデーション等を行う
 async function Component() {
-  const data = await db.fetch({id:1}).then((res) => schema.parse(res))
-  return <div>{data.name}</div>;
+  const data = await db.fetch({ id: 1 }).then((res) => schema.parse(res))
+  return <div>{data.name}</div>
 }
 ```
 
-**Correct:**
-
-- `*.domain.ts`: 純粋な型とドメインルール。
-- `*.port.ts`: application が依存する抽象化インターフェース。
-- `*.infra.ts`: infrastructure外部システムとの境界実装。port を実装し、外部 I/O の取得・保存を担う。
-- `*.assemble.ts`: application 層。入力検証を行い、複数の infra / source を組み合わせ、UI や use case に適した形へ整える。
-
-UI や application は具体実装ではなく `*.port.ts` に依存し、`*.infra.ts` がそれを実装する。
+**Prefer:**
 
 ```tsx
-// *.domain.ts
-export type User = {
-  id: string;
-  name: string;
-}
-
-// *.port.ts
 export interface UserRepository {
-  save(user: User): Promise<User>;
-}
-
-// *.infra.ts
-export class PostgresUserRepository implements UserRepository {
-  async save(user: User) { /* 外部DB保存 */ }
-}
-
-// *.assemble.ts
-class SaveUserUseCase {
-  constructor(repository: UserRepository) {}
-  async execute(raw_user): Promise<User> {
-    // アプリケーションルール
-    return this.repository.save(user)
-  }
+  save(user: User): Promise<User>
 }
 
 export function makeSaveUserUseCase() {
@@ -314,166 +104,214 @@ export function makeSaveUserUseCase() {
 }
 ```
 
-**Usage:**
-
-```tsx
-export async function Component(){
-  const saveUseCase = makeSaveUserUseCase()
-  const user = await saveUseCase.execute({id:1,name:'tenzyu'})
-  return <div>{user.name}</div>
-}
-```
-
-### 1.8 Authored Content Management <a id="18-authored-content-management"></a>
+### 1.2 Tool Boundaries <a id="12-tool-boundaries"></a>
 
 **Impact: HIGH**
 
-> プログラム（Code）と人間が管理するデータ（Data）を物理的に分離し、デプロイなしでのコンテンツ更新を可能にする。
+> 道具ごとの責務を固定し、交換不可能な密結合を防ぐ。
 
-プログラムのソースコード（`src/`）の中に、人間が随時更新するコンテンツ定数（`*_SOURCE_ENTRIES` 等）を直接保持しない。これらは物理的に分離し、適切なストレージ層で管理する。
+## Tool Boundaries
 
-- **Storage Separation**: コンテンツは `storage/` 配下（`editor/*.json`, `blog/*.mdx` 等）に集約する。
-- **Validation In Assemble**: データの構造は `*.assemble.ts` や frontmatter parser で厳格に定義し、読み込み時に必ず整合性を確認する。
-- **Environment Transparency**: 開発時はローカルのファイルを、本番時はクラウドストレージ（Vercel Blob）を透過的に利用する。
-- **Synchronicity**: クラウドとローカルのデータは、専用の同期スクリプト（`scripts/sync-storage.ts`）を介して手動で同期可能にする。
+それぞれの道具が担当する境界を越えない。
 
-**Incorrect:**
+**Avoid:**
+
+```text
+presentation primitive に app-owned workflow や data logic を混ぜる
+```
+
+**Prefer:**
+
+```text
+Intlayer: localized meaning
+shadcn/ui: base UI
+src/components: presentation primitive
+src/app/**/_features: app-owned feature
+src/features: app tree で自然に置けない cross-branch shared
+```
+
+### 1.3 Authored Content Management <a id="13-authored-content-management"></a>
+
+**Impact: HIGH**
+
+> code と人間が管理する content data を分離し、更新を deploy 依存にしない。
+
+## Authored Content Management
+
+人間が随時更新する content は `src/` に埋め込まず、storage 層で管理する。  
+`src/` には型、validation、assemble だけを置く。
+
+**Avoid:**
 
 ```typescript
-// src/ 配下のドメインファイルに、人間が編集するデータをハードコードする
 export const MY_LINKS = [
-  { name: 'X', url: 'https://x.com/...' },
-  // 編集のたびに Git コミットと再デプロイが必要になる
+  { name: "X", url: "https://x.com/..." },
 ]
 ```
 
-**Correct:**
+**Prefer:**
 
 ```typescript
-// src/ 配下には「型」と「バリデーション」のみを置く
 export type MyLink = { name: string; url: string }
 
-// データはストレージから動的に読み込む
-const { collection } = await editorRepository.loadState('links')
+const { collection } = await editorRepository.loadState("links")
 ```
 
-### 1.9 Vertical Slice Architecture (VSA) <a id="19-vertical-slice-architecture-vsa-"></a>
+### 1.4 Feature Slice Structure <a id="14-feature-slice-structure"></a>
 
 **Impact: HIGH**
 
-> 変更の影響をスライス内に閉じ込め、機能単位での開発・削除を容易にする。
+> 機能単位の探索性を保ち、水平分割や早すぎる細分化を防ぐ。
 
-レイヤーによる水平分割（UI層、Logic層、Data層）ではなく、機能（Feature）による垂直分割を基本とする。
-Next.js のルートディレクトリ内に `_features` サブディレクトリを作成し、その中に UI、Logic、Data を一つのスライスとして閉じ込める。
+## Feature Slice Structure
 
-**Incorrect:**
+構造は水平レイヤーより vertical slice を優先する。  
+`src/app/.../_features` を feature の基本単位とし、小さい feature は flat に保つ。
+
+**Avoid:**
 
 ```text
-// レイヤーで分かれている（機能 A を直すのに 3 箇所見る必要がある）
 src/components/FeatureA.tsx
 src/hooks/useFeatureA.ts
 src/types/feature-a.ts
+
+src/app/.../_features/
+  components/my-button.tsx
+  lib/utils.ts
 ```
 
-**Correct:**
+**Prefer:**
 
 ```text
-// 機能で閉じている（機能 A のスライス内で完結する）
 src/app/[locale]/.../route/_features/
-  ├── feature-a.tsx
-  ├── feature-a-hooks.tsx
-  └── feature-a-types.ts
+  feature-a.tsx
+  feature-a-hooks.ts
+  feature-a-types.ts
+
+ファイル数が少ない間は _features 配下を flat に保ち、
+読み筋が分かれ始めてから components/ hooks/ lib/ を掘る
+```
+
+### 1.5 Promotion By Usage <a id="15-promotion-by-usage"></a>
+
+**Impact: HIGH**
+
+> 再利用の事実に基づいて promote し、早すぎる抽象化を防ぐ。
+
+## Promotion By Usage
+
+再利用の「可能性」ではなく、実際の import 事実を基準に promote する。  
+まず最も近い owner に置き、複数 owner から使われた時だけ least common owner に上げる。
+
+**Avoid:**
+
+```text
+再利用されるかもしれない、という理由だけで最初から src/features や src/components に置く
+```
+
+**Prefer:**
+
+```text
+default promote 先は src/features ではなく src/app の ancestor owner
+lint-symbol-ownership の targetOwner を promote / demote の基準に使う
+```
+
+### 1.6 Owner Placement Layers <a id="16-owner-placement-layers"></a>
+
+**Impact: HIGH**
+
+> 配置判断を ownership に揃え、shared の dumping ground 化を防ぐ。
+
+## Owner Placement Layers
+
+配置は技術分類ではなく ownership で決める。  
+この repo では `src/app` の owner tree を正本とし、top-level shared は例外として扱う。
+
+**Avoid:**
+
+```text
+app owner を持つコードを、慣性で src/features や src/components へ置く
+```
+
+**Prefer:**
+
+```text
+1. src/app/**/_features
+2. ancestor owner の src/app/**/_features
+3. src/components/ui
+4. src/components
+5. src/config, src/lib
+6. src/features は app tree で自然に置けない cross-branch shared のみ
 ```
 
 ---
 
 ## 2. Security & Safety <a id="2-security-safety"></a>
 
-### 2.1 Editor Auth Credentials Should Have A Single Owner <a id="21-editor-auth-credentials-should-have-a-single-owner"></a>
+### 2.1 Editor Write Safety <a id="21-editor-write-safety"></a>
 
-**Impact: MEDIUM**
+**Impact: HIGH**
 
-> admin password や session secret の参照が複数ファイルへ広がると、認証ロジックの境界が曖昧になり、変更時の見落としが増える。
+> editor 保存処理で path 汚染と後勝ち上書きを防ぎ、安全な write 境界を保つ。
 
-`EDITOR_ADMIN_PASSWORD` や `EDITOR_SESSION_SECRET` は、どこからでも `env.infra.ts` を読んでよい値ではありません。  
-admin 認証の owner を `src/features/admin/session.ts` に寄せ、`actions.ts` などの mount point は `verifyEditorAdminPassword()` や `requireEditorAdminSession()` のような helper だけを呼ぶ形にすると、責務と変更点が安定します。
+## Editor Write Safety
 
-**Incorrect:**
+editor の write path は認証、input parse、path sanitization、version check を通してから実行する。
+
+**Avoid:**
 
 ```tsx
-import { env, getRequiredEditorAdminCredentials } from '@/config/env.infra'
+export async function saveAction(id: string, content: string) {
+  await writeFile(`./storage/${id}.json`, content)
+}
+```
+
+**Prefer:**
+
+```tsx
+export async function saveAction(unsafeId: string, content: string, expectedVersion?: string) {
+  await requireEditorAdminSession()
+  const id = CollectionIdSchema.parse(unsafeId)
+  const safePath = join(STORAGE_DIR, `${basename(id)}.json`)
+  const current = await readFile(safePath)
+
+  if (expectedVersion && createHash(current) !== expectedVersion) {
+    throw new ConflictError()
+  }
+
+  await writeFile(safePath, content)
+}
+```
+
+### 2.2 Editor Session Boundary <a id="22-editor-session-boundary"></a>
+
+**Impact: HIGH**
+
+> editor 認証情報の owner を 1 か所に寄せ、session 検証を安定した境界として保つ。
+
+## Editor Session Boundary
+
+`EDITOR_ADMIN_PASSWORD` と `EDITOR_SESSION_SECRET` は editor session owner だけが扱う。  
+mount point は session helper を呼ぶだけに留める。
+
+**Avoid:**
+
+```tsx
+import { env, getRequiredEditorAdminCredentials } from "@/config/env.infra"
 
 export async function loginEditorAdminAction(formData: FormData) {
-  if (!env.editorAdminPassword) return
   const { password } = getRequiredEditorAdminCredentials()
   return isValidEditorAdminPassword(input, password)
 }
 ```
 
-**Correct:**
+**Prefer:**
 
 ```tsx
-import { verifyEditorAdminPassword } from '@/features/admin/session'
+import { verifyEditorAdminPassword, requireEditorAdminSession } from "./editor-session"
 
 export async function loginEditorAdminAction(formData: FormData) {
   if (!verifyEditorAdminPassword(input)) return
-}
-```
-
-### 2.2 Security: Private Admin Editor <a id="22-security-private-admin-editor"></a>
-
-**Impact: HIGH**
-
-> 自信のみが利用する管理画面の安全性を、セッション署名とパスバリデーションで担保する。
-
-自分専用の編集画面（`/editor`）において、不正アクセス、セッション改ざん、およびファイルシステムへの意図しない操作を防ぐ。
-
-## Session Management
-
-セッションは、環境変数 `EDITOR_SESSION_SECRET` を用いた HMAC-SHA256 署名付き Cookie で管理する。
-
-- **HttpOnly & SameSite=Lax**: クライアントサイドスクリプトからのアクセスを防ぎ、CSRF リスクを低減する。
-- **TTL**: 適切な有効期限（例: 14日間）を設定し、期限切れのセッションを無効化する。
-- **Constant-time Comparison**: `timingSafeEqual` を使用して、タイミング攻撃による署名検証の回避を防ぐ。
-
-## Input Validation & Sanitization
-
-外部からの入力（特にパスに関連するもの）は常に危険であると見なし、サニタイズを行う。
-
-- **Zod Schema**: すべての Server Actions で入力を Zod で検証し、許可された `collectionId` のみを処理する。
-- **Path Sanitization**: ファイル名やパスを生成する際、`path.basename` 等を使用してディレクトリトラバーサルを防ぐ。
-
-## Overwrite Protection (Optimistic Concurrency Control)
-
-複数端末からの同時編集による「後勝ち」上書きを防ぐため、バージョンチェックを行う。
-
-- **Hash-based Versioning**: ロード時のコンテンツのハッシュ（SHA-256）を `expectedVersion` として保持し、保存時に現在のストレージ上のハッシュと比較する。
-- **MDX support**: JSON コレクションだけでなく、MDX（Blog）に対しても全文ハッシュによる競合検出を適用する。
-
-**Incorrect:**
-
-```tsx
-// 認証なし、または入力をそのままファイル名に使用
-export async function saveAction(id: string, content: string) {
-  await writeFile(`./storage/${id}.json`, content);
-}
-```
-
-**Correct:**
-
-```tsx
-// 認証を確認し、パスをサニタイズし、バージョンをチェックする
-export async function saveAction(unsafeId: string, content: string, expectedVersion?: string) {
-  await requireAdminSession();
-  const id = CollectionIdSchema.parse(unsafeId);
-  const safePath = join(STORAGE_DIR, `${basename(id)}.json`);
-  
-  const current = await readFile(safePath);
-  if (expectedVersion && createHash(current) !== expectedVersion) {
-    throw new ConflictError();
-  }
-  
-  await writeFile(safePath, content);
 }
 ```
 
@@ -503,7 +341,49 @@ export async function saveAction(unsafeId: string, content: string, expectedVers
 // 新しいロジックには必ず regression test を追加し、成功を証明する
 ```
 
-### 2.4 Server Actions Require Auth Even For Helper Actions <a id="24-server-actions-require-auth-even-for-helper-actions"></a>
+### 2.4 Proxy Boundary <a id="24-proxy-boundary"></a>
+
+**Impact: HIGH**
+
+> `proxy.ts` を薄い入口に保ち、重い検証は server 側へ残して静的最適化と安全性を両立する。
+
+## Proxy Boundary
+
+Next.js 16 では `middleware.ts` ではなく `proxy.ts` を使う。  
+proxy 層は情報の存在確認と付与だけに留め、重い検証や外部 I/O を持ち込まない。
+
+**Avoid:**
+
+```tsx
+// src/middleware.ts
+export function middleware() {}
+
+export function proxy(request: NextRequest) {
+  if (!verifyHmac(request.cookies.get("session"), SECRET)) {
+    return NextResponse.redirect("/login")
+  }
+}
+```
+
+**Prefer:**
+
+```tsx
+import { intlayerProxy } from "next-intlayer/proxy"
+
+export function proxy(request: NextRequest) {
+  const response = intlayerProxy(request)
+  response.headers.set("x-pathname", request.nextUrl.pathname)
+  return response
+}
+
+export async function hasValidSession() {
+  const h = await headers()
+  const token = (await cookies()).get("session_token")
+  return verifyHmac(token, SECRET)
+}
+```
+
+### 2.5 Server Actions Require Auth Even For Helper Actions <a id="25-server-actions-require-auth-even-for-helper-actions"></a>
 
 **Impact: HIGH**
 
@@ -539,46 +419,6 @@ export async function fetchUrlMetadataAction(url: string) {
   return { title: await response.text() }
 }
 ```
-
-### 2.5 Robust MDX Overwrite Protection <a id="25-robust-mdx-overwrite-protection"></a>
-
-**Impact: HIGH**
-
-> 複数セッションでの同時編集によるデータの消失（後勝ち）を確実に防ぐ。
-
-## Robust MDX Overwrite Protection
-
-MDX や JSON ファイルを直接編集するシステムにおいて、ロード時の状態と保存時の状態を比較し、競合を検知する。
-
-### Mechanism
-ファイル全体の内容から SHA-256 ハッシュを生成し、これを「バージョン」として扱う。クライアントは編集開始時のハッシュを `expectedVersion` として保持し、サーバーサイドでの保存実行直前に、現在のストレージ上の最新ハッシュと一致するかを確認する。
-
-**Incorrect:**
-
-```tsx
-// 無条件に上書き保存
-export async function saveBlogPost(slug, body) {
-  await writeFile(`./posts/${slug}.mdx`, body);
-}
-```
-
-**Correct:**
-
-```tsx
-// バージョン（ハッシュ）をチェックしてから保存
-export async function saveBlogPost(slug, body, expectedVersion) {
-  const current = await readFile(`./posts/${slug}.mdx`);
-  const currentHash = createHash(current);
-  
-  if (expectedVersion && currentHash !== expectedVersion) {
-    throw new Error('Version Conflict: The file has been modified elsewhere.');
-  }
-  
-  await writeFile(`./posts/${slug}.mdx`, body);
-}
-```
-
-Reference: [Security: Private Admin Editor (rules)](/docs/design-docs/rules/admin-editor-security.md)
 
 ### 2.6 Structural & Mutation Guards <a id="26-structural-mutation-guards"></a>
 
@@ -663,214 +503,63 @@ export async function myAction(unsafeId: string) {
 }
 ```
 
-### 2.9 Security: Thin Proxy Pattern <a id="29-security-thin-proxy-pattern"></a>
-
-**Impact: HIGH**
-
-> パフォーマンス（爆速な遷移）と安全性（厳格な検証）を両立させるための役割分担を定義する。
-
-Next.js の `proxy.ts` (旧 Middleware) と Server Components 間の役割分担を最適化し、ユーザー体験と堅牢性を両立させる。
-
-## Principles
-
-1.  **Thin Proxy (Proxy)**: 
-    *   **役割**: 高速な交通整理とコンテキストの付与。
-    *   **処理**: Cookie の「存在確認」や `x-pathname` の付与など、外部 I/O や重い計算（HMAC検証等）を伴わない軽量な処理のみを行う。
-    *   **理由**: エッジでの実行速度を最大化し、すべてのリクエストに対するオーバーヘッドを最小限に抑えるため。
-
-2.  **Strict Validation (Server Components層)**:
-    *   **役割**: データの保護と正当性の最終確認。
-    *   **処理**: `headers()` を呼び出した上での HMAC 署名検証や、必要に応じた DB 照会を行う。
-    *   **理由**: `headers()` の呼び出しにより Dynamic Rendering を強制し、キャッシュによる認可バイパスを防ぐとともに、改ざんされた Cookie を確実に排除するため。
-
-## Implementation
-
-**Incorrect:**
-
-```tsx
-// proxy.ts で重い署名検証を行う
-export function proxy(request: NextRequest) {
-  const token = request.cookies.get('session');
-  if (!verifyHmac(token, SECRET)) { // 低速
-    return NextResponse.redirect('/login');
-  }
-  return NextResponse.next();
-}
-```
-
-**Correct:**
-
-```tsx
-// proxy.ts
-export function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  // Cookieの有無だけ見て、詳細は SC に任せる
-  const sessionCookie = request.cookies.get("session_token")
-  const isAuthenticated = !!sessionCookie;
-  // ...
-}
-
-// Server Component / Logic
-export async function hasValidSession() {
-  const h = await headers(); // Dynamic Rendering を強制
-  const token = (await cookies()).get('session_token');
-  return verifyHmac(token, SECRET); // ここで厳密に検証
-}
-```
-
-Reference: [【Next.js】BetterAuth ログイン後の遷移を爆速にする「Thin Proxy」パターン](https://qiita.com/HakamataSoft/items/288fe1cfe03140af9178)
-
 ---
 
 ## 3. Implementation <a id="3-implementation"></a>
 
-### 3.1 No Page-Level Admin Collection Component <a id="31-no-page-level-admin-collection-component"></a>
-
-**Impact: HIGH**
-
-> page-level の巨大 collection component で admin UI を解決すると、依存方向と保守性が壊れる。
-
-inline admin を実装するとき、`*-collection.tsx` のような page-level 巨大 component を新設して表示・取得・保存・編集状態をまとめて解決しない。
-
-### Why it matters
-
-この形は public UI の責務と admin orchestration を 1 つへ混ぜやすく、`dependency-inversion` ルールに反する。結果として UI が data loading と persistence を所有し、leaf component 単位の差し込みが困難になる。
-
-**Correct direction:**
-
-- 既存 public component を基本的に維持する
-- 三点リーダー component を leaf として差し込む
-- tweet button のような追加導線も leaf component として差し込む
-- `AdminGate` は差し込みたい最小範囲だけを囲う
-- 取得・保存・整形は `domain / port / infra / assemble` へ押し下げる
-
-**Incorrect:**
-
-```tsx
-// page 全体を client component 化し、public list と admin state をまとめる
-export function NotesPageCollection() { ... }
-```
-
-**Preferred:**
-
-```tsx
-<NoteCard>
-  <AdminGate>
-    <NoteAdminMenu />
-  </AdminGate>
-</NoteCard>
-```
-
-### 3.2 Separation of Logic and Presentation <a id="32-separation-of-logic-and-presentation"></a>
-
-**Impact: HIGH**
-
-> 1つのファイルに複数の責務が混ざることを防ぎ、テスタビリティと可読性を向上させる。
-
-コンポーネント内での状態管理や副作用が膨らんだ場合、それらは即座に専用のカスタムフック（例: `useActiveHeadline`）に分離する。
-1つのファイルが100行を超え、複数の責務（例: リストの取得とスクロール監視）を持っている場合はリファクタリングの対象となる。
-
-**Incorrect:**
-
-```tsx
-// 1つのコンポーネントに副作用、DOM 監視、スタイルが混在する
-export default function Component() {
-  const [state, setState] = useState(0);
-  useEffect(() => { ... }, []); // 複雑な DOM 監視など
-  return <div style={{ color: 'red' }}>{state}</div>;
-}
-```
-
-**Correct:**
-
-```tsx
-// ロジックをカスタムフックに抽出し、見た目はプレゼンテーションに専念させる
-export default function Component() {
-  const { state } = useMyCustomLogic();
-  return <PresentationalView state={state} />;
-}
-```
-
-### 3.3 Preserve Public UI Before Admin Convenience <a id="33-preserve-public-ui-before-admin-convenience"></a>
+### 3.1 File Role Contract <a id="31-file-role-contract"></a>
 
 **Impact: MEDIUM**
 
-> admin 実装の都合で public UI を崩すと、ユーザー価値の高い基底体験を損なう。
+> `*.domain.ts` などの suffix に役割を固定し、境界の読み違いを防ぐ。
 
-## Preserve Public UI Before Admin Convenience
+## File Role Contract
 
-`/links` を元の avatar tile UI から別物の card UI にしてしまったのは誤りだった。admin の都合より public UI の連続性を優先すべき、という指摘は正しかった。
+dependency inversion を読むだけで終わらせず、file suffix でも役割を固定する。
 
-**Incorrect:**
+**Avoid:**
 
-```tsx
-// 元の ItemGroup UI を捨てて、admin 都合で別の card list に差し替える
+```text
+UI から *.infra.ts を直接呼ぶ
+1 file の中に domain, port, infra, assemble を混ぜる
 ```
 
-**Correct:**
+**Prefer:**
 
-```tsx
-// public UI を維持したまま、leaf admin menu だけを重ねる
-<OriginalTile />
-<AdminGate>
-  <TileAdminMenu />
-</AdminGate>
+```text
+*.domain.ts: 純粋な型とドメインルール
+*.port.ts: application が依存する抽象
+*.infra.ts: 外部 I/O の実装
+*.assemble.ts: use case 組み立てと入力整形
 ```
 
-### 3.4 Use Proxy Instead of Middleware <a id="34-use-proxy-instead-of-middleware"></a>
+### 3.2 Editor Collection Registration <a id="32-editor-collection-registration"></a>
 
 **Impact: HIGH**
 
-> Middleware は、Next.js 16 で推奨されていない。代わりに、Proxy を使用する。
+> editor collection 追加時の registry 漏れを防ぎ、admin editor の読込経路を壊さない。
 
-## Rule Title Here
+## Editor Collection Registration
 
-Brief explanation of the rule and why it matters.
+新しい editor collection を追加するときは、descriptor だけで終わらせず registry と path mapping まで揃える。
 
-**Incorrect:**
-
-```tsx
-export function middleware() { }
-```
-
-**Correct:**
+**Avoid:**
 
 ```tsx
-import { multipleProxies, intlayerProxy } from "next-intlayer/proxy";
-import { customProxy } from "@utils/customProxy";
-
-export const proxy = multipleProxies([intlayerProxy, customProxy]);
+export const TOOLS_COLLECTION_DESCRIPTOR = {
+  id: "tools",
+}
 ```
 
-References
-- [Next.js 16 Proxy](https://nextjs.org/docs/app/getting-started/proxy)
-- [Intlayer multipleProxy](https://intlayer.org/doc/environment/nextjs#optional-step-7-configure-proxy-for-locale-detection)
+**Prefer:**
 
-### 3.5 AdminGate Is Stable Contract <a id="35-admingate-is-stable-contract"></a>
+```tsx
+export const EDITOR_COLLECTIONS = {
+  tools: TOOLS_COLLECTION_DESCRIPTOR,
+}
+```
 
-**Impact: HIGH**
-
-> 認可 UI の基準コンポーネントをタスク都合で変更すると、security と hydration の前提が崩れる。
-
-`src/features/admin/admin-gate.tsx` は security-sensitive な基準コンポーネントとして扱い、明示依頼なしに挙動を変更しない。
-
-### Why it matters
-
-`AdminGate` は `/api/auth/me` を使ったクライアント側 admin 判定の標準実装であり、hydration と認可 UX の前提を持つ。個別タスクの都合でキャッシュ戦略や状態表現を変えると、未レビューの security 変更になる。
-
-**Required:**
-
-- 既存の `AdminGate` を尊守する
-- admin affordance は `AdminGate` の内側へ小さく差し込む
-- 認可キャッシュや判定戦略を変えるときは、専用 task と review 前提で扱う
-
-**Forbidden:**
-
-- task 遂行のために `AdminGate` の内部実装を勝手に書き換える
-- page-level の都合で auth status cache を持ち込む
-- 認可責務と UI 便利機能を混ぜる
-
-### 3.6 Editor Errors And Blog Saving Should Cross Boundaries Via Port <a id="36-editor-errors-and-blog-saving-should-cross-boundaries-via-port"></a>
+### 3.3 Editor Errors And Blog Saving Should Cross Boundaries Via Port <a id="33-editor-errors-and-blog-saving-should-cross-boundaries-via-port"></a>
 
 **Impact: MEDIUM**
 
@@ -900,64 +589,59 @@ const saveUseCase = makeSaveBlogPostUseCase()
 await saveUseCase.execute(slug, frontmatter, body, version)
 ```
 
-### 3.7 Editor Collection Registration Contract <a id="37-editor-collection-registration-contract"></a>
+### 3.4 Parse At Boundaries <a id="34-parse-at-boundaries"></a>
 
 **Impact: HIGH**
 
-> editor collection の追加漏れは admin editor の読込と再検証を壊す
+> 外部入力を未確定なまま流さず、境界で parse して内部型を確定させる。
 
-## Editor Collection Registration Contract
+## Parse At Boundaries
 
-新しい editor collection を追加するときは、schema や UI だけで終わらせず、descriptor と registry と path contract まで揃える。collection 追加は単一ファイル作成では完結しない。
+外部 API、frontmatter、URL、Server Action 入力などの boundary data は、境界で parse してから内部へ渡す。
 
-**Incorrect:**
+**Avoid:**
 
 ```tsx
-// descriptor を作っただけで registry や publicPaths を更新しない
-export const TOOLS_COLLECTION_DESCRIPTOR = {
-  id: 'tools',
+const data = await res.json() as UnsafeType
+```
+
+**Prefer:**
+
+```tsx
+const data = MySchema.parse(await res.json())
+```
+
+### 3.5 Apply DI Before UI Assembly <a id="35-apply-di-before-ui-assembly"></a>
+
+**Impact: HIGH**
+
+> UI に取得・保存・整形を抱え込ませず、leaf affordance に閉じ込める。
+
+## Apply DI Before UI Assembly
+
+UI assembly に入る前に dependency inversion を適用する。  
+UI は leaf affordance と最小限の入力状態だけを持ち、取得・保存・整形の責務は別層へ出す。
+
+**Avoid:**
+
+```tsx
+function LeafAdminMenu() {
+  const [entries, setEntries] = useState(null)
+  async function save() {
+    const state = await fetch("/api/editor/notes")
+    // mutate and save here
+  }
 }
 ```
 
-**Correct:**
+**Prefer:**
 
 ```tsx
-// collection 追加時は descriptor, registry, publicPaths, path mapping を揃える
-export const EDITOR_COLLECTIONS = {
-  tools: TOOLS_COLLECTION_DESCRIPTOR,
-}
+// domain / port / infra / assemble で取得と保存の責務を整理し、
+// UI は leaf affordance として最小限の入力状態だけを持つ
 ```
 
-### 3.8 No Dirty Code Policy <a id="38-no-dirty-code-policy"></a>
-
-**Impact: MEDIUM**
-
-> 肥大化した不透明なコンポーネントを抑制し、保守性を維持する。
-
-「動いているから」という理由だけで、複数の責務が混ざった巨大なコード（Dirty Code）を放置することを許容しない。
-リファクタリング（Garbage Collection）を継続的に行い、コードベースをクリーンに保つ。
-
-**Incorrect:**
-
-```tsx
-// 1つのファイルに複数の責務が混ざり、100行を超える
-export default function DirtyComponent() {
-  // fetching, state, intersection observer, complex styles...
-  return <div>...</div>;
-}
-```
-
-**Correct:**
-
-```tsx
-// 小さな責務に分割し、それぞれを独立させる
-export default function CleanComponent() {
-  const { data } = useResource();
-  return <Presentation data={data} />;
-}
-```
-
-### 3.9 Avoid Route POST And Hard Reload For Inline Admin <a id="39-avoid-route-post-and-hard-reload-for-inline-admin"></a>
+### 3.6 Avoid Route POST And Hard Reload For Inline Admin <a id="36-avoid-route-post-and-hard-reload-for-inline-admin"></a>
 
 **Impact: MEDIUM**
 
@@ -983,412 +667,208 @@ if (result.ok) {
 }
 ```
 
-### 3.10 Bundle & Discovery Hygiene <a id="310-bundle-discovery-hygiene"></a>
+### 3.7 Actions Mount Through Assemble <a id="37-actions-mount-through-assemble"></a>
 
 **Impact: HIGH**
 
-> バンドルサイズの肥大化を防ぎ、コードの所有権を明示的にする。
+> `actions.ts` を薄い mount point に保ち、infra 依存の漏出を防ぐ。
 
-内部コードの Barrel Import（`index.ts` による一括エクスポート）は原則禁止とする。
+## Actions Mount Through Assemble
 
-- **Explicit Import**: 具体的なファイル名を指定してインポートし、探索経路を縮める。
-- **No index.ts**: 同一ディレクトリ内であっても `./lib` のような省略インポートを避け、所有権を可視化する。
+`src/app/.../_features/actions.ts` は Server Action の mount point であり、直接 `*.infra.ts` を呼ばない。  
+入力検証は近傍の `*.assemble.ts`、認可は `session.ts`、保存や取得は use case に委譲する。
 
-**Incorrect:**
-
-```typescript
-// 内部ファイルを index.ts でまとめてエクスポートし、他から一括インポートする
-import { a, b, c } from "@/features/notes"; // 全ての依存が読み込まれるリスク
-```
-
-**Correct:**
-
-```typescript
-// 必要なファイルのみを直接指定してインポートする
-import { a } from "@/features/notes/components/a";
-```
-
-### 3.11 Performance Optimization <a id="311-performance-optimization"></a>
-
-**Impact: HIGH**
-
-> 初期ロードの高速化と、インタラクションの応答性を限界まで高める。
-
-フロントエンドのパフォーマンスを最適化するために、ウォーターフォールの排除、バンドルサイズの抑制、不要な再レンダリングの抑制を徹底する。
-
-- **Eliminating Waterfalls**: `await` は実際に必要になるまで遅らせるか、`Promise.all` で並列化する。
-- **Bundle Size**: 巨大なライブラリやクライアントコンポーネントは `next/dynamic` で非同期インポートする。不要な Barrel Files（`index.ts` の一括エクスポート）を避ける。
-- **Re-render**: `useEffect` の乱用を避け、導出ステートはレンダリング中に計算する。
-
-**Incorrect:**
+**Avoid:**
 
 ```tsx
-// 逐次実行によるウォーターフォール（100ms + 100ms = 200ms）
-const a = await getA();
-const b = await getB();
-```
+import { makeEditorRepository } from "@/lib/editor/editor.assemble"
 
-**Correct:**
-
-```tsx
-// 並列実行（Max(100ms, 100ms) = 100ms）
-const [a, b] = await Promise.all([getA(), getB()]);
-```
-
-### 3.12 Contract & Boundary Validation <a id="312-contract-boundary-validation"></a>
-
-**Impact: HIGH**
-
-> 外部からの不明なデータによるランタイムエラーを防ぎ、型安全性を確保する。
-
-外部 API、MDX の Frontmatter、URL 検索パラメータなどの境界（Boundary）で受け取るデータは、必ず Zod 等のスキーマバリデーションを通して検証し、型を確定（正規化）させる。
-
-**Parse, don't validate**: データをチェックするだけでなく、信頼できる形状へ変換してから内部へ流す。
-
-**Incorrect:**
-
-```tsx
-// 外部からの JSON をそのままキャストして使う
-const data = await res.json() as UnsafeType;
-```
-
-**Correct:**
-
-```tsx
-// Zod スキーマでパースし、型安全な形状を保証する
-const data = MySchema.parse(await res.json());
-```
-
-### 3.13 Locale Switcher Single Flow <a id="313-locale-switcher-single-flow"></a>
-
-**Impact: HIGH**
-
-> locale 永続化と遷移を二重化すると、ユーザー選択 locale が端末言語判定に負けることがある。
-
-`next-intlayer` の `setLocale()` を使う locale 切り替えでは、同じ操作中に手動 `Link` 遷移を重ねない。切り替え処理は 1 つのフローに統一する。
-
-### Why it matters
-
-`setLocale()` は locale 永続化と遷移を担う。ここへ別の localized `Link` を同時に組み合わせると、端末やブラウザによっては永続化タイミングが不安定になり、次回の locale なしアクセスで `Accept-Language` が勝つことがある。
-
-### Locale Precedence
-
-1. URL に含まれる explicit locale
-2. サイトが永続化した user-selected locale
-3. `Accept-Language`
-4. default locale
-
-**Incorrect:**
-
-```tsx
-<Link href={localizedHref} onClick={() => setLocale(nextLocale)} />
-```
-
-**Correct:**
-
-```tsx
-<DropdownMenuItem
-  onSelect={() => {
-    startTransition(() => setLocale(nextLocale))
-  }}
-/>
-```
-
-`proxy.ts` 側にもこの優先順位をコメントで残し、回帰テストで固定する。
-
-### 3.14 Composition Patterns <a id="314-composition-patterns"></a>
-
-**Impact: HIGH**
-
-> プロップ・ドリリングを抑制し、RSC ペイロードを最小化することで、保守性とパフォーマンスを向上させる。
-
-トップレベルからのプロップ・ドリリング（Prop Drilling）を防ぐため、`children` props などを活用したコンポジションを推奨する。
-Server Components でデータを取得し、Client Components にはシリアライズ可能な最小限のデータのみを渡すように設計する。
-
-**Incorrect:**
-
-```tsx
-// Client Component に巨大なオブジェクト全体を渡してバケツリレーする
-<ClientParent data={hugeData} />
-```
-
-**Correct:**
-
-```tsx
-// Server Component で子要素を組み立て、children として渡す
-<ClientParent>
-  <ServerChild data={neededPart} />
-</ClientParent>
-```
-
-### 3.15 AdminGate (Deferred Admin UI) Pattern <a id="315-admingate-deferred-admin-ui-pattern"></a>
-
-**Impact: CRITICAL**
-
-> SSG のパフォーマンスを損なうことなく、静的な公開ページに管理機能を統合する。
-
-## AdminGate (Deferred Admin UI) Pattern
-
-Next.js の `force-static`（完全静的生成）を維持しながら、ログイン済みの管理者に対してのみ編集 UI や機密データを動的に提供するためのパターン。
-
-### Why it matters
-公開ページの `dynamic = 'auto'` や `headers()` への依存は、ページ全体の静的最適化を解除してしまいます。AdminGate を使うことで、一般ユーザーには 100% 静的な HTML を返し、管理者のみが Hydration 後に API 経由で権限とデータを取得する「後載せ」の管理体験を実現できます。
-
-**Incorrect:**
-
-```tsx
-// ページ全体を動的にしてしまう（SSGが効かない）
-export default async function Page() {
-  const isAdmin = await checkAuth(); // サーバーサイドでCookieを参照
-  return (
-    <main>
-      {isAdmin && <Editor />}
-      <PublicContent />
-    </main>
-  );
+export async function saveBlogPostAction(formData: FormData) {
+  await makeEditorRepository().saveBlogPost(slug, frontmatter, body, version)
 }
 ```
 
-**Correct:**
+**Prefer:**
 
 ```tsx
-// ページは force-static のまま、クライアント側で「ゲート」を開く
-export default function Page() {
-  return (
-    <main>
-      <AdminGate>
-        <DeffredAdminUI /> {/* 管理者判定後に API からデータを取って表示 */}
-      </AdminGate>
-      <PublicContent />
-    </main>
-  );
+import { parseEditorBlogSaveInput } from "./editor-input.assemble"
+import { makeSaveBlogPostUseCase } from "./editor.assemble"
+
+export async function saveBlogPostAction(formData: FormData) {
+  const parsed = parseEditorBlogSaveInput(...)
+  const saveUseCase = makeSaveBlogPostUseCase()
+  await saveUseCase.execute(slug, frontmatter, body, version)
 }
 ```
 
-### 3.16 No Page-Level Collection Wrapper <a id="316-no-page-level-collection-wrapper"></a>
+### 3.8 Bundle Hygiene <a id="38-bundle-hygiene"></a>
 
 **Impact: HIGH**
 
-> `*-collection.tsx` のような巨大 wrapper は public UI と admin orchestration を混ぜ、保守性を悪化させる。
+> バンドルサイズの肥大化を防ぎ、import 経路の ownership を明示する。
 
-## No Page-Level Collection Wrapper
+## Bundle Hygiene
 
-`notes-page-collection.tsx` や `links-page-collection.tsx` のように、ページ全体を client wrapper で包んで admin 体験を解決しようとしたのは誤りだった。公開 UI の責務と admin の取得・保存・編集状態を 1 つへ混ぜてしまうからだ。
+内部コードの barrel import は原則禁止とし、必要な source file を直接 import する。
 
-**Incorrect:**
+**Avoid:**
+
+```typescript
+import { a, b, c } from "@/features/notes"
+```
+
+**Prefer:**
+
+```typescript
+import { a } from "@/features/notes/components/a"
+```
+
+### 3.9 Route Entrypoint Contracts <a id="39-route-entrypoint-contracts"></a>
+
+**Impact: HIGH**
+
+> route entrypoint を薄く保ち、locale/static 化の共通契約を外さないようにする。
+
+## Route Entrypoint Contracts
+
+`page.tsx`, `layout.tsx`, `route.ts` などの entrypoint は、フレームワーク接続と route 固有契約だけを持つ。  
+`app/[locale]` 配下では locale 解決と static 化の共通契約も外さない。
+
+**Avoid:**
 
 ```tsx
-export function LinksPageCollection() {
-  // page 全体の表示
+export default async function Page({ params }) {
+  const data = await fetchData(params.id)
+  const metadata = { title: data.name }
+  return <div>{data.items.map((i) => <Item i={i} />)}</div>
+}
+```
+
+**Prefer:**
+
+```tsx
+export const dynamic = "force-static"
+export const generateMetadata = createPageMetadata("foo", {
+  pathname: "/foo",
+})
+
+const FooPage: NextPageIntlayer = async ({ params }) => {
+  const locale = await resolvePageLocale(params)
+  return (
+    <IntlayerServerProvider locale={locale}>
+      <FooPageContent />
+    </IntlayerServerProvider>
+  )
+}
+```
+
+### 3.10 Component Separation <a id="310-component-separation"></a>
+
+**Impact: HIGH**
+
+> dirty component を放置せず、logic と presentation を分けて保守性を守る。
+
+## Component Separation
+
+1 file に副作用、取得、DOM 監視、見た目を混ぜた dirty component を許容しない。  
+logic は hook や helper へ出し、presentation は見た目に専念させる。
+
+**Avoid:**
+
+```tsx
+export default function DirtyComponent() {
+  const [state, setState] = useState(0)
+  useEffect(() => { /* complex DOM watch */ }, [])
+  return <div style={{ color: "red" }}>{state}</div>
+}
+```
+
+**Prefer:**
+
+```tsx
+export default function CleanComponent() {
+  const { data } = useResource()
+  return <PresentationalView data={data} />
+}
+```
+
+### 3.11 Inline Admin Composition <a id="311-inline-admin-composition"></a>
+
+**Impact: HIGH**
+
+> public UI を保ったまま admin affordance を leaf へ差し込み、page-level wrapper 化を防ぐ。
+
+## Inline Admin Composition
+
+inline admin は page 全体を wrapper 化せず、既存 public UI に leaf affordance を重ねる。
+
+**Avoid:**
+
+```tsx
+export function NotesPageCollection() {
+  // public list
   // admin fetch
   // save
   // edit dialog
 }
-```
 
-**Correct:**
-
-```text
-Read: [Use Dependency Inversion](/design-docs/rules/dependency-inversion.md)
-```
-
-### 3.17 Next Intlayer Entrypoint Contract <a id="317-next-intlayer-entrypoint-contract"></a>
-
-**Impact: HIGH**
-
-> route entrypoint の共通契約を外すと静的化や locale context が崩れる
-
-## Next Intlayer Entrypoint Contract
-
-`app/[locale]` 配下の route entrypoint は、薄いだけでなく、静的化と locale context の共通契約を満たす。新規 page や layout は既存の entrypoint パターンを踏襲する。
-
-**Incorrect:**
-
-```tsx
-// locale 解決や provider を省略した page
-export default async function Page() {
-  return <MyPage />
-}
-```
-
-**Correct:**
-
-```tsx
-export const dynamic = 'force-static'
-export const generateMetadata = createPageMetadata('foo', {
-  pathname: '/foo',
-})
-const FooPage: NextPageIntlayer = async ({ params }) => {
-  const locale = await resolvePageLocale(params)
-
-  return (
-    <IntlayerServerProvider locale={locale}>
-      <FooPageConent />
-    </IntlayerServerProvider>
-  )
-}
-export default FooPage
-```
-
-### 3.18 Next.js Routing Conventions <a id="318-next-js-routing-conventions"></a>
-
-**Impact: MEDIUM**
-
-> エントリーポイントを薄く保ち、ロジックをスライスに委譲することで、フレームワークへの依存を局所化する。
-
-`page.tsx`, `layout.tsx` などのルートコンベンションファイルは、フレームワークとルート固有の機能を接続する「エントリーポイント」としてのみ扱う。
-
-- **Do**: パラメータの受け取り、認証ガード、Feature コンポーネントのレンダー。
-- **Don't**: データの加工ロジック、SEO メタデータの組み立て、ビューモデルの生成。
-
-**Incorrect:**
-
-```tsx
-// page.tsx で複雑なマッピングや SEO 構築をすべて行う
-export default async function Page({ params }) {
-  const data = await fetchData(params.id);
-  const metadata = { title: data.name }; // Metadata はここではなく generateMetadata へ
-  return <div>{data.items.map(i => <Item i={i} />)}</div>;
-}
-```
-
-**Correct:**
-
-```tsx
-// page.tsx は委譲に留める
-export default async function Page({ params }) {
-  const { items } = await getNotesPageData(params.id);
-  return <NotesList items={items} />;
-}
-```
-
-### 3.19 Next.js 16 Proxy Convention <a id="319-next-js-16-proxy-convention"></a>
-
-**Impact: MEDIUM**
-
-> Middleware から Proxy への名称変更と、ヘッダー伝播の最適化。
-
-## Next.js 16 Proxy Convention
-
-Next.js 16 以降、従来の `middleware.ts` は `proxy.ts` へ名称変更され、役割がより明確化された。
-
-### Key Implementation Points
-- **ファイル名**: `src/proxy.ts` またはルートの `proxy.ts`。
-- **ヘッダーの伝播**: `intlayerProxy` 等の既存プロキシと共存させる場合、返却される `Response` オブジェクトに対してヘッダーを付与する必要がある。
-- **Thin Proxy**: プロキシ層では重い計算や I/O を避け、情報の「存在確認」や「付与」に徹する。
-
-**Incorrect:**
-
-```tsx
-// 古い規約
-// src/middleware.ts
-export function middleware(req) { ... }
-```
-
-**Correct:**
-
-```tsx
-// 新しい規約
-// src/proxy.ts
-import { intlayerProxy } from 'next-intlayer/proxy'
-
-export function proxy(request: NextRequest) {
-  const response = intlayerProxy(request);
-  response.headers.set('x-pathname', request.nextUrl.pathname);
-  return response;
-}
-
-export default proxy;
-```
-
-Reference: [Next.js Documentation - Proxy](https://nextjs.org/docs/app/getting-started/proxy)
-
-### 3.20 Apply Dependency Inversion Before UI Assembly <a id="320-apply-dependency-inversion-before-ui-assembly"></a>
-
-**Impact: HIGH**
-
-> UI コンポーネントの中へ取得・保存・整形を押し込むと、責務が壊れ、再利用も検証も難しくなる。
-
-## Apply Dependency Inversion Before UI Assembly
-
-ユーザーの指摘どおり、今回の初期実装は `dependency-inversion` を適用せず、UI 側でデータ取得・保存・状態管理を抱え込みすぎていた。これはこの repo の設計ルールに反していた。
-
-**Incorrect:**
-
-```tsx
-function LeafAdminMenu() {
-  const [entries, setEntries] = useState(null)
-  async function save() {
-    const state = await fetch('/api/editor/notes')
-    // mutate and save here
-  }
-}
-```
-
-**Correct:**
-
-```tsx
-// domain / port / infra / assemble で取得と保存の責務を整理し、
-// UI は leaf affordance として最小限の入力状態だけを持つ
-```
-
-### 3.21 Do Not Change AdminGate Without Explicit Approval <a id="321-do-not-change-admingate-without-explicit-approval"></a>
-
-**Impact: HIGH**
-
-> AdminGate は security-sensitive な基準コンポーネントであり、勝手に変更すると認可と hydration の前提を壊す。
-
-## Do Not Change AdminGate Without Explicit Approval
-
-今回の作業で最も悪かった判断の 1 つは、`src/features/admin/admin-gate.tsx` をタスク都合で勝手に書き換えたことだった。これは UI 便利機能の調整ではなく、認可境界の変更にあたる。
-
-**Incorrect:**
-
-```tsx
-// task を進めるためだけに AdminGate のキャッシュ戦略や状態表現を変える
-export function AdminGate() {
-  // new auth cache / new control flow
-}
-```
-
-**Correct:**
-
-```tsx
-// AdminGate は既存契約を尊守し、必要ならその外側で leaf UI を差し込む
-<AdminGate>
-  <LeafAdminAffordance />
-</AdminGate>
-```
-
-### 3.22 Leaf Admin Affordance Is Better Than Large Admin Scope <a id="322-leaf-admin-affordance-is-better-than-large-admin-scope"></a>
-
-**Impact: HIGH**
-
-> AdminGate で大きく囲うより、差し込みたい一点だけ囲う方が UI と保守性の両面で優れる。
-
-## Leaf Admin Affordance Is Better Than Large Admin Scope
-
-`AdminGate` で大きな範囲を囲うと、public UI と admin UI が密結合する。
-
-**Incorrect:**
-
-```tsx
 <AdminGate>
   <LargeAdminAreaForWholePage />
 </AdminGate>
 ```
 
-**Correct:**
+**Prefer:**
 
 ```tsx
-<Card>
-  <AdminGate>
-    <ItemAdminMenu />
-  </AdminGate>
-</Card>
+<OriginalTile />
 <AdminGate>
-  <ItemAddButton />
+  <TileAdminMenu />
 </AdminGate>
+
+<NoteCard>
+  <AdminGate>
+    <NoteAdminMenu />
+  </AdminGate>
+</NoteCard>
+```
+
+### 3.12 Admin Gate Contract <a id="312-admin-gate-contract"></a>
+
+**Impact: CRITICAL**
+
+> Admin UI の認可境界を安定させ、個別タスク都合の変更で security と hydration を壊さない。
+
+## Admin Gate Contract
+
+`AdminGate` は静的な公開ページへ admin UI を後載せするための基準コンポーネントとして扱う。  
+個別タスクの都合で内部実装や判定戦略を変えない。
+
+**Avoid:**
+
+```tsx
+export default async function Page() {
+  const isAdmin = await checkAuth()
+  return <main>{isAdmin && <Editor />}</main>
+}
+
+export function AdminGate() {
+  // task を進めるためだけに new auth cache / new control flow を入れる
+}
+```
+
+**Prefer:**
+
+```tsx
+export default function Page() {
+  return (
+    <main>
+      <AdminGate>
+        <DeferredAdminUI />
+      </AdminGate>
+      <PublicContent />
+    </main>
+  )
+}
 ```
 
 ---
@@ -1420,7 +900,57 @@ export function AdminGate() {
 <div className="p-3 text-destructive">
 ```
 
-### 4.2 Accessibility by Default <a id="42-accessibility-by-default"></a>
+### 4.2 Locale Switcher Single Flow <a id="42-locale-switcher-single-flow"></a>
+
+**Impact: HIGH**
+
+> locale 永続化と遷移を二重化すると、ユーザー選択 locale が端末言語判定に負けることがある。
+
+## Locale Switcher Single Flow
+
+`next-intlayer` の `setLocale()` を使う locale 切り替えでは、同じ操作中に手動 `Link` 遷移を重ねない。  
+切り替え処理は 1 つのフローに統一する。
+
+**Avoid:**
+
+```tsx
+<Link href={localizedHref} onClick={() => setLocale(nextLocale)} />
+```
+
+**Prefer:**
+
+```tsx
+<DropdownMenuItem
+  onSelect={() => {
+    startTransition(() => setLocale(nextLocale))
+  }}
+/>
+```
+
+### 4.3 Performance Optimization <a id="43-performance-optimization"></a>
+
+**Impact: HIGH**
+
+> 初期ロードの高速化と、インタラクションの応答性を限界まで高める。
+
+## Performance Optimization
+
+ウォーターフォール、過大バンドル、不要な再レンダリングを抑える。
+
+**Avoid:**
+
+```tsx
+const a = await getA()
+const b = await getB()
+```
+
+**Prefer:**
+
+```tsx
+const [a, b] = await Promise.all([getA(), getB()])
+```
+
+### 4.4 Accessibility by Default <a id="44-accessibility-by-default"></a>
 
 **Impact: MEDIUM**
 
@@ -1445,147 +975,151 @@ Semantic HTML を遵守し、WAI-ARIA ガイドラインに従う。見た目の
 <button id="submit-button" onClick={...}>Submit</button>
 ```
 
+### 4.5 Composition Patterns <a id="45-composition-patterns"></a>
+
+**Impact: HIGH**
+
+> プロップ・ドリリングを抑制し、RSC ペイロードを最小化することで、保守性とパフォーマンスを向上させる。
+
+## Composition Patterns
+
+トップレベルからの prop drilling を避け、`children` などの composition で責務を分ける。  
+Server Components で取得したデータは、Client Components へ最小限だけ渡す。
+
+**Avoid:**
+
+```tsx
+<ClientParent data={hugeData} />
+```
+
+**Prefer:**
+
+```tsx
+<ClientParent>
+  <ServerChild data={neededPart} />
+</ClientParent>
+```
+
 ---
 
 ## 5. Intelligence <a id="5-intelligence"></a>
 
-### 5.1 Harness Engineering <a id="51-harness-engineering"></a>
+### 5.1 Harness Memory Model <a id="51-harness-memory-model"></a>
 
 **Impact: HIGH**
 
-> エージェントが自律的にリポジトリを理解し運用するための基盤を維持する。
+> ハーネス更新と知識保存先の判断を一体で定義し、暗黙知とコンテキスト汚染を防ぐ。
 
-ドキュメント駆動型インフラ（ハーネス）を維持する。コード変更時は常にドキュメントとの整合性を保ち、暗黙知を排除する。
+## Harness Memory Model
 
-- `AGENTS.md`: 全ドキュメントの目次。エージェントの現在地を把握する。
-- `docs/exec-plans/completed/*.md`: 過去の成功・失敗の証拠を永続化し、同じ誤りを防ぐ。
+ハーネスはコード変更と同時に保守し、情報の性質ごとに保存先を分ける。
 
-**Incorrect:**
-
-```text
-// ドキュメントを更新せずにアーキテクチャを変更する
-// 過去の失敗（Case Memory）を無視して同じ実装ミスを繰り返す
-```
-
-**Correct:**
+**Avoid:**
 
 ```text
-// 構造変更時は docs/design-docs/*.md も同時に修正する
-// 複雑な判断の経緯は docs/exec-plans/completed/ に残す
+ドキュメントを更新せずにアーキテクチャを変える
+恒久的なルールを一時的な TODO や会話ログに閉じ込める
+過去の失敗を永続化せず同じ実装ミスを繰り返す
 ```
 
-### 5.2 i18n: Meaning vs Data Separation <a id="52-i18n-meaning-vs-data-separation"></a>
+**Prefer:**
+
+```text
+session: 作業中のみ
+repo/structural: AGENTS.md や構造そのもの
+durable: design-docs と exec-plans/completed
+
+構造変更時は docs/design-docs/*.md も更新する
+複雑な判断の経緯は docs/exec-plans/completed/ に残す
+```
+
+### 5.2 Meaning Vs Data Separation <a id="52-meaning-vs-data-separation"></a>
 
 **Impact: HIGH**
 
-> 識別子と翻訳文を分離し、データ更新と多言語化の疎結合を実現する。
+> 識別子と翻訳文を分離し、データ更新と多言語化を疎結合にする。
 
-国際化は単なるテキスト置換ではなく、「意味（Meaning）」と「データ（Identifiers）」の分離として定義する。
+## Meaning Vs Data Separation
 
-- **`*.source.ts`**: ID、URL、ハンドル等の安定した「データ（Source of Truth）」。
-- **`*.content.ts`**: Intlayer を通じた、ユーザーに見える「意味（文言、説明）」。
-- **`*.assemble.ts`**: ID をキーにして、データと意味を結合する。
+国際化はテキスト置換ではなく、identifier と visible meaning の分離として扱う。
 
-**Incorrect:**
+**Avoid:**
 
 ```typescript
-// 翻訳データの中に外部 ID や URL を直接含めてしまう
 export const content = {
-  linkUrl: "https://example.com/id-123", // データの変更で翻訳ファイルの修正が必要になる
-  linkLabel: "Click here"
-};
+  linkUrl: "https://example.com/id-123",
+  linkLabel: "Click here",
+}
 ```
 
-**Correct:**
+**Prefer:**
 
 ```typescript
-// 識別子は source に、文言は content に分ける
-// item.source.ts -> { id: "id-123", url: "..." }
-// item.content.ts -> { label: "Click here" }
+// item.source.ts -> { id, url }
+// item.content.ts -> { label }
+// *.assemble.ts -> source と content を結合
 ```
 
-### 5.3 Memory Layers & Persistence <a id="53-memory-layers-persistence"></a>
+### 5.3 Content Role Separation <a id="53-content-role-separation"></a>
 
 **Impact: MEDIUM**
 
-> 情報を適切な寿命と場所に保存し、コンテキストの汚染と忘却を防ぐ。
+> 文言の役割を分離し、SEO と UX の両方で適切な粒度を保つ。
 
-情報の性質に応じて寿命と保存先を分ける。
+## Content Role Separation
 
-1. **Session**: 作業中のみ。完了後に捨てる（いま触っているファイル等）。
-2. **Repo/Structural**: `AGENTS.md` やフォルダ構造自体。常に読み直す。
-3. **Durable**: `design-docs` (ルール) と `exec-plans/completed` (具体的な成功・失敗事例)。
+文言は metadata、header、lead、nav で同じものを使い回さない。  
+露出場所ごとに役割を分ける。
 
-**Incorrect:**
-
-```text
-// 恒久的なルールを一時的な TODO コメントとして放置する
-// 過去の失敗事例をドキュメントに残さず、次のセッションで同じミスをする
-```
-
-**Correct:**
+**Avoid:**
 
 ```text
-// 複数箇所で再発した曖昧さは design-docs にルールとして昇格させる
-// 今回のタスクで得た具体的な教訓は completed ログに残す
+metadata description を page lead としてそのまま再利用する
+nav label に長い説明文を流し込む
 ```
 
-### 5.4 Decision Priority Order <a id="54-decision-priority-order"></a>
+**Prefer:**
+
+```text
+metadata: 検索・共有用
+header: 訪問者への導入
+lead: ページ内容の短い説明
+nav/tile: 行き先判断のための短いラベル
+```
+
+### 5.4 Decision Policy <a id="54-decision-policy"></a>
 
 **Impact: HIGH**
 
-> 複数の設計原理が衝突した際の判断基準を明確にし、一貫性を保つ。
+> 優先順位と target architecture を同時に固定し、現状追認による判断ブレを防ぐ。
 
-設計判断では以下の優先順位を遵守する。
+## Decision Policy
 
-1. **Ownership**: そのコードの所有者は誰か（Local か Shared か）。
-2. **Attribute**: 最上位属性は何か（Feature, Shell, Site-UI, Logic, Content）。
-3. **Workflow & Proximity**: 作業動線と近接性を優先し、認知負荷を下げる。
-4. **Pattern**: 構文的な整理（Pattern 分割）は最後に行う。
-5. **Promote**: 実際の再利用が発生した後に共通化する。
+設計判断は current code の追認ではなく、target architecture に寄せる前提で行う。  
+そのうえで優先順位は owner tree から順に見る。
 
-**Incorrect:**
+**Avoid:**
 
 ```text
-// 構文の美しさ（Pattern）を優先して、機能のまとまり（Workflow）をバラバラにする
-// 将来的な再利用を予想して、最初から Shared に配置する
+既存の悪い前例に合わせて target のほうを書き換える
+構文の美しさを優先して owner tree や import facts を崩す
+将来の再利用を予想して最初から shared に置く
 ```
 
-**Correct:**
+**Prefer:**
 
 ```text
-// 修正時に同時に触るファイルを近くに置く（Proximity）
-// 2箇所以上で使われるまでは、特定のルート内に閉じ込める
+現状のズレは負債として扱う
+一度で直し切れなくても変更のたびに target へ寄せる
+
+1. owner tree
+2. import facts
+3. shared class
+4. workflow and proximity
+5. pattern
 ```
 
-### 5.5 Editor Role Separation <a id="55-editor-role-separation"></a>
-
-**Impact: MEDIUM**
-
-> 文言の役割（メタデータ、見出し、本文、ナビ）を分離し、UX と SEO を両立させる。
-
-全ての文言を一律に扱わず、その露出場所と目的に応じて役割を分離する。
-
-- **Metadata**: 検索・共有用。主題を優先し、詩的な表現を避ける。
-- **Page Header**: 訪問者への導入。Metadata より expressive で良い。
-- **Page Lead**: ページの内容を 1〜2 文で説明。Metadata Description を流用しない。
-- **Nav/Tile**: 1 行で行き先を判断させる。Page Lead を流用しない。
-
-**Incorrect:**
-
-```text
-// 検索結果用の Metadata Description を、ページ冒頭の導入文としてそのまま表示する
-// ナビゲーションの短いラベルに、詳細な説明文を詰め込む
-```
-
-**Correct:**
-
-```text
-// ページを開く前（Nav）と開いた後（Lead）で、情報の粒度を適切に変える
-// 検索エンジン向けの文言と、人間向けの表現を区別する
-```
-
-### 5.6 Product Core Values <a id="56-product-core-values"></a>
+### 5.5 Product Core Values <a id="55-product-core-values"></a>
 
 **Impact: MEDIUM**
 
@@ -1609,32 +1143,6 @@ export const content = {
 ```text
 // 自分が毎日開きたくなるような便利なダッシュボード機能を優先する
 // スマホからでも 1 分でリンクを追加できる軽量な仕組みを維持する
-```
-
-### 5.7 Normative: Target over Current <a id="57-normative-target-over-current"></a>
-
-**Impact: HIGH**
-
-> 既存の負債に引きずられず、一貫したターゲット構造へ収束させる。
-
-このリポジトリの設計文書は、現状のコード（Current Code）に迎合しない。現状がターゲット（Target Architecture）とズレている場合、その現状を正当化せず、解消すべき負債として扱う。
-
-- **ターゲット優先**: 現状の実装よりも設計原則を優先して評価する。
-- **逐次改善**: 一度の変更で全て移行できなくても、局所的にターゲットへ近づける。
-- **慣性の停止**: 既存コードを真似てはいけない箇所は、Harness（ドキュメント）側で明確に宣言する。
-
-**Incorrect:**
-
-```text
-// 「既存の他のファイルがこうなっているから」という理由で、悪い設計を繰り返す
-// 現状の配置に合わせて、ターゲットアーキテクチャの方を書き換える
-```
-
-**Correct:**
-
-```text
-// 現状が間違っていることを認め、新しい変更では正しい原則を適用する
-// 前例（Precedent）にするべきでない箇所を明記し、AI の模倣を止める
 ```
 
 ---
@@ -1709,23 +1217,36 @@ export default function Page() {
 
 ## 7. CLI <a id="7-cli"></a>
 
-### 7.1 Quote the Path when you Use Commands <a id="71-quote-the-path-when-you-use-commands"></a>
+### 7.1 Quote Path Commands <a id="71-quote-path-commands"></a>
 
 **Impact: LOW**
 
-> brief description of impact
+> shell command で path 展開やシンタックスエラーを起こさない。
 
-bash でシンタックスエラーを出さないことを徹底する。
+## Quote Path Commands
 
-**Incorrect:**
+shell で path を渡すときは quote する。
 
-```tsx
+**Avoid:**
+
+```bash
 nix develop -c mv src/app/[locale]/(main)/hoge/_features/fuga.domain.ts src/lib/hoge/fuga.domain.ts
 ```
 
-**Correct:**
+**Prefer:**
 
-```tsx
+```bash
 nix develop -c mv "src/app/[locale]/(main)/hoge/_features/fuga.domain.ts" "src/lib/hoge/fuga.domain.ts"
 ```
 
+
+---
+
+## Repair References
+
+Use these short guides when a linter points you at a specific repair path.
+
+- [Import Boundaries Repair Guide](./references/import-boundaries.md)
+- [No Re-export Repair Guide](./references/no-reexport.md)
+- [Site Rules Repair Guide](./references/site-rules.md)
+- [Symbol Ownership Repair Guide](./references/symbol-ownership.md)
