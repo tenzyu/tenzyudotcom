@@ -1,48 +1,109 @@
 {
-  description = "tenzyu.com";
+  description = "tenzyu.com monorepo";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/master";
-  inputs.flake-utils.url = "github:numtide/flake-utils";
-  inputs.serena.url = "github:oraios/serena";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/master";
+    flake-utils.url = "github:numtide/flake-utils";
+    serena.url = "github:oraios/serena";
+  };
 
-  outputs = { self, nixpkgs, flake-utils, serena }:
-    flake-utils.lib.eachDefaultSystem (system: let
-      pkgs = nixpkgs.legacyPackages.${system};
-      inherit (pkgs) importNpmLock;
-      nodejs = pkgs.nodejs_24;
-      npmRoot = ./node-pkgs;
-    in {
-      devShells.default = pkgs.mkShell {
-        packages = [
-          importNpmLock.hooks.linkNodeModulesHook
-          pkgs.biome
+  outputs = {
+    self,
+    nixpkgs,
+    flake-utils,
+    serena,
+  }:
+    flake-utils.lib.eachDefaultSystem (
+      system: let
+        pkgs = nixpkgs.legacyPackages.${system};
+        lib = pkgs.lib;
+
+        commonPackages = [
           pkgs.bun
+        ];
+
+        webPackages = [
+          pkgs.biome
+        ];
+
+        repoOpsPackages = [
+          pkgs.biome
           serena.packages.${system}.serena
         ];
-        npmDeps = importNpmLock.buildNodeModules {
-          inherit npmRoot nodejs;
-        };
+
+        nativePackages = [
+          pkgs.rustc
+          pkgs.cargo
+          pkgs.rustfmt
+          pkgs.clippy
+        ];
+
+        tauriLinuxPackages =
+          lib.optionals pkgs.stdenv.isLinux [
+            pkgs.pkg-config
+            pkgs.openssl
+
+            pkgs.glib
+            pkgs.gtk3
+            pkgs.webkitgtk_4_1
+            pkgs.libsoup_3
+
+            pkgs.cairo
+            pkgs.pango
+            pkgs.atk
+            pkgs.gdk-pixbuf
+
+            pkgs.dbus
+            pkgs.xdotool
+          ];
+
+        productWebPackages =
+          commonPackages
+          ++ webPackages;
+
+        productSkinWorkbenchPackages =
+          commonPackages
+          ++ webPackages
+          ++ nativePackages
+          ++ tauriLinuxPackages;
+
+        repoOpsShellPackages =
+          commonPackages
+          ++ repoOpsPackages;
+
+        allPackages =
+          commonPackages
+          ++ webPackages
+          ++ repoOpsPackages
+          ++ nativePackages
+          ++ tauriLinuxPackages;
+
         shellHook = ''
           export BIOME_BIN="${pkgs.biome}/bin/biome"
-          source ./scripts/completion.sh
+
+          if [ -f ./repo-ops/shell/completion.sh ]; then
+            source ./repo-ops/shell/completion.sh
+          elif [ -f ./repo-ops/scripts/completion.sh ]; then
+            source ./repo-ops/scripts/completion.sh
+          fi
         '';
-      };
-      
-      # NOTE: for codemod
-      devShells.codemod = pkgs.mkShell {
-        packages = [
-          nodejs
-        ];
-        shellHook = ''
-          cd node-pkgs
-          echo "Node.js version: $(node -v)
-          add:
-          npm install -D <package-name>@<version> --package-lock-only
-          remove:
-          npm uninstall -D <package-name> --package-lock-only
-          convert package.json to package-lock.json:
-          npm install --package-lock-only"
-          '';
+
+        mkDevShell = packages:
+          pkgs.mkShell {
+            inherit packages shellHook;
+          };
+      in {
+        devShells = {
+          default = mkDevShell allPackages;
+
+          web = mkDevShell productWebPackages;
+
+          skin-workbench = mkDevShell productSkinWorkbenchPackages;
+
+          repo-ops = mkDevShell repoOpsShellPackages;
+
+          minimal = mkDevShell commonPackages;
         };
-    });
+      }
+    );
 }

@@ -1,22 +1,198 @@
-This is a Next.js App Router project managed with Nix + Bun.
+# tenzyudotcom
 
-## Harness
+`tenzyudotcom` is a monorepo for tenzyu.com, osu! tools, shared product code, and repository operation assets.
 
-AGENTS.md を GEMINI.md とかにもっていけば多分読んでくれる。
+## Repository Structure
 
-現時点で大事なのは、OpenAI の言う “harness engineering” は「プロンプト上手」じゃなくて、「リポジトリを agent が読める運用OSにする」話だってこと。そこを外すとただの雰囲気導入で終わる。
+```txt
+tenzyudotcom/
+  product/
+    apps/
+      web/
+      osu-skin-workbench/
 
-## Now Problems
-- docs/design-docs 以外はコンテキストウィンドウを食いつぶすだけになってる
+    packages/
+      ui/
+      osu-domain/
+      osu-skin-core/
 
-## Commands
+  repo-ops/
+    harness/
+    linter/
+    scripts/
+    biome/
+    shell/
 
-nix を使用しているので入口は `nix develop -c` になる。
+  .codex/
+  .gemini/
+  .serena/
+  .vscode/
 
-通常の開発では `nix develop -c bun run dev` を使い、
-overlay は `nix develop -c bun run dev:overlay` で明示的に opt-in する。
+  AGENTS.md
+  CLAUDE.md
+  README.md
+  package.json
+  flake.nix
+  bun.lock
+```
 
-## Notes
+## Directory Policy
 
-- `nix develop -c bun run verify` が repo の標準 verification をする。
-- `docs/` は current code ではなく target architecture を定義する。
+### `product/`
+
+Product code that is delivered to users.
+
+```txt
+product/apps/
+  Runnable applications.
+
+product/packages/
+  Runtime/shared code used by product apps.
+```
+
+Examples:
+
+```txt
+product/apps/web
+  tenzyu.com
+
+product/apps/osu-skin-workbench
+  osu! skin workbench app
+
+product/packages/*
+  Shared product libraries
+```
+
+Product code must not depend on `repo-ops/`.
+
+### `repo-ops/`
+
+Non-product code for repository operation, automation, AI harnesses, linting, migration, and generation.
+
+```txt
+repo-ops/harness/
+  AI instructions, ExecPlans, workflows, repository knowledge, reports
+
+repo-ops/linter/
+  Custom lint rules
+
+repo-ops/scripts/
+  Repository maintenance scripts
+
+repo-ops/biome/
+  Biome support files
+
+repo-ops/shell/
+  Shell helpers
+```
+
+`repo-ops/` may inspect or transform `product/`, but product runtime code should not import from `repo-ops/`.
+
+## Root Files
+
+Root files are kept minimal.
+
+```txt
+package.json
+  Workspace and command entrypoint
+
+flake.nix
+  Development shell
+
+AGENTS.md / CLAUDE.md
+  AI agent bootstrap instructions
+
+README.md
+  Repository overview
+```
+
+Detailed AI harness assets live under:
+
+```txt
+repo-ops/harness/
+```
+
+## Workspaces
+
+The repository uses Bun workspaces.
+
+```json
+{
+  "workspaces": [
+    "product/apps/*",
+    "product/packages/*",
+    "repo-ops/*"
+  ]
+}
+```
+
+## Command Convention
+
+Root scripts follow this format:
+
+```txt
+<action>:<scope>[:<target>]
+```
+
+Examples:
+
+```txt
+dev:web
+build:web
+verify:web
+
+dev:skin-workbench
+build:skin-workbench
+verify:skin-workbench
+
+build:harness:map
+rename:harness:docs
+verify:repo-ops
+
+verify:product
+verify:all
+```
+
+## Common Commands
+
+```bash
+bun install
+```
+
+```bash
+bun run dev:web
+bun run build:web
+bun run verify:web
+```
+
+```bash
+bun run dev:skin-workbench
+bun run build:skin-workbench
+bun run verify:skin-workbench
+```
+
+```bash
+bun run verify:product
+bun run verify:repo-ops
+bun run verify:all
+```
+
+## Development Shell
+
+```bash
+nix develop
+```
+
+Then run Bun commands inside the shell.
+
+## Boundary Rules
+
+```txt
+product/apps/*       -> product/packages/*
+product/packages/*   -> product/packages/*
+product/*            -> repo-ops/*          prohibited
+repo-ops/*           -> product/*           allowed when needed
+```
+
+Keep product code, shared runtime code, and repository operation code separate.
+
