@@ -1,3 +1,10 @@
+/**
+ * TODO:
+ * - AssetPreview コンポーネントは切り分ける
+ * - 今実際に描画・再生されないので修正する
+ * - source skin のセレクタが存在しないので作成する
+ * - project 操作とかは reducer とか適宜作成して hooks 化してコンポーネントからは隠蔽する
+ */
 "use client";
 
 import type {
@@ -78,7 +85,7 @@ export function EditView(props: Props) {
       </div>
 
       <p className="muted">
-        {activeScope?.label ?? props.scope} / {activeCategory?.label ?? props.category || "none"} · {rows.length} rows
+        {activeScope?.label ?? props.scope} / {activeCategory?.label ?? (props.category || "none")} · {rows.length} rows
       </p>
 
       <div className="assetRows">
