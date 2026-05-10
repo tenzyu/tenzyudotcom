@@ -11,7 +11,7 @@ import {
   ItemGroup,
   ItemMedia,
   ItemTitle,
-} from '@/components/ui/item'
+} from '@tenzyu/ui/item'
 import { loadLinks } from '@/features/links/links.assemble'
 import { LINK_CATEGORY_ORDER, type LinkCategory, type MyLink } from '@/features/links/links.domain'
 
@@ -35,7 +35,7 @@ export async function LinkList() {
   }))
 
   return (
-    <Content size="4xl" className="space-y-6">
+    <Content size="2xl" className="space-y-6">
       {groupedLinks.map(
         (group) =>
           group.links.length > 0 && (

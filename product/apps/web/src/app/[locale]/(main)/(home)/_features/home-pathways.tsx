@@ -4,14 +4,14 @@ import Link from 'next/link'
 import { useIntlayer } from 'next-intlayer/server'
 import { Content } from '@/app/[locale]/_features/content'
 import { SectionHeader } from '@/app/[locale]/(main)/_features/section-header'
-import { Button } from '@/components/ui/button'
+import { Button } from '@tenzyu/ui/button'
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
+} from '@tenzyu/ui/card'
 
 const PATHWAY_ICONS = [UserRound, Sparkles, BriefcaseBusiness] as const
 
@@ -27,7 +27,7 @@ export function HomePathways({ locale }: { locale: string }) {
   }>
 
   return (
-    <Content size="5xl" className="space-y-6">
+    <Content size="2xl" className="space-y-6">
       <SectionHeader
         title={home.pathwaysTitle.value}
         description={home.pathwaysSubtitle.value}

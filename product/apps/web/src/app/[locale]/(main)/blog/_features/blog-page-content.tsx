@@ -10,12 +10,12 @@ import {
   PaginationLink,
   PaginationNext,
   PaginationPrevious,
-} from '@/components/ui/pagination'
+} from '@tenzyu/ui/pagination'
 import { BlogTile } from './blog-tile'
 import type { BlogListItem } from './blog.assemble'
 import { AdminGate } from '@/app/[locale]/(main)/_features/admin/admin-gate'
 import { Content } from '@/app/[locale]/_features/content'
-import { Button } from '@/components/ui/button'
+import { Button } from '@tenzyu/ui/button'
 
 type BlogPageContentProps = {
   currentPage: number
@@ -45,7 +45,7 @@ export async function BlogPageContent({
       />
 
       <AdminGate>
-        <Content size="4xl" className="mb-8">
+        <Content size="2xl" className="mb-8">
           <div className="border-border/70 bg-muted/30 flex flex-col gap-4 rounded-2xl border px-4 py-4 sm:px-5">
             <div className="space-y-1">
               <p className="text-sm font-semibold tracking-wide">

@@ -8,7 +8,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
+} from '@tenzyu/ui/card'
 import { useDotGeneration } from './use-dot-generation'
 import { ControlPanel } from './control-panel'
 import { PreviewPanel } from './preview-panel'
@@ -36,7 +36,7 @@ export const DotTypeContent: React.FC = () => {
   } = useDotGeneration({ initialText: content.defaults.inputText.value })
 
   return (
-    <Content size="4xl" className="py-12">
+    <Content size="2xl" className="py-12">
       <Card variant="soft">
         <CardHeader>
           <CardTitle className="text-2xl">{content.hero.title}</CardTitle>

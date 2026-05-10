@@ -12,7 +12,7 @@ import {
   ItemGroup,
   ItemMedia,
   ItemTitle,
-} from '@/components/ui/item'
+} from '@tenzyu/ui/item'
 import { AdminGate } from '@/app/[locale]/(main)/_features/admin/admin-gate'
 import { loadLinks } from '@/features/links/links.assemble'
 import { LINK_CATEGORY_ORDER, type MyLink } from '@/features/links/links.domain'
@@ -43,7 +43,7 @@ export async function LinkTreePageContent() {
         title={content.metadata.title.value}
         description={content.metadata.description.value}
       />
-      <Content size="4xl" className="space-y-6">
+      <Content size="2xl" className="space-y-6">
         <div className="flex justify-end">
           <AdminGate>
             <LinkAddButton />

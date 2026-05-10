@@ -1,4 +1,6 @@
-import { Content } from '@/app/[locale]/_features/content'
+import { SkipLink } from "@tenzyu/ui/skip-link"
+import { Stack } from "@tenzyu/ui/stack"
+import { Content } from '@tenzyu/ui/content'
 
 export default function MainLayout({
   children,
@@ -6,10 +8,13 @@ export default function MainLayout({
   children: React.ReactNode
 }>) {
   return (
-    <div className="flex flex-col items-center px-4 py-8 md:py-12">
-      <Content size="3xl" className="space-y-8 sm:space-y-6">
-        {children}
-      </Content>
-    </div>
+    <>
+      <SkipLink href="#main-content" />
+      <main id="main-content" className="px-[var(--tz-page-padding-x)] py-[var(--tz-page-padding-y)]">
+        <Content size="md">
+          <Stack gap="xl">{children}</Stack>
+        </Content>
+      </main>
+    </>
   )
 }

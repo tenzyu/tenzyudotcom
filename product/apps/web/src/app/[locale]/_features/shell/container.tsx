@@ -1,4 +1,4 @@
-import { Content } from '@/app/[locale]/_features/content'
+import { Content } from '@tenzyu/ui/content'
 import { cn } from '@/lib/utils/common'
 
 type ContainerProps = {
@@ -8,8 +8,9 @@ type ContainerProps = {
 export function Container({ children, className, ...props }: ContainerProps) {
   return (
     <Content
-      size="7xl"
-      className={cn('px-5 sm:px-8 lg:px-12', className)}
+      size="xl"
+      padded
+      className={cn(className)}
       {...props}
     >
       {children}
