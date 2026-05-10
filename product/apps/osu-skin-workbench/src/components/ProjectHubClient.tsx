@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   chooseSkinPath,
@@ -9,9 +8,9 @@ import {
   fetchProjects,
   renameProject,
 } from "../lib/client/project-api";
-import type { ProjectManifest } from "../lib/shared/project-contract";
+import type { ProjectManifest } from "@tenzyu/osu-skin-core/lib/shared/project-contract";
 
-export function ProjectHubClient() {
+export function ProjectHubClient({ onOpenProject }: { onOpenProject: (projectId: string) => void }) {
   const [projects, setProjects] = useState<ProjectManifest[]>([]);
   const [projectName, setProjectName] = useState("");
   const [sourcePath, setSourcePath] = useState("");
@@ -116,12 +115,21 @@ export function ProjectHubClient() {
 
   return (
     <main className="hub">
-      <section className="hubIntro">
-        <h1>osu! Skin Editor</h1>
-        <p>
-          Lazer-first local skin editor. Import a main skin, add asset sources,
-          compare rows, preview changes, then export .osk, diff, or backup packages.
-        </p>
+      <section className="hubHeader">
+        <div>
+          <p className="eyebrow">Desktop Skin Workspace</p>
+          <h1>Projects</h1>
+          <p>
+            Import a main skin, add asset sources, compare rows, preview changes,
+            then export .osk, diff, or backup packages.
+          </p>
+        </div>
+
+        <div className="hubHeaderActions">
+          <button type="button" onClick={refreshProjects} disabled={loading}>
+            Refresh
+          </button>
+        </div>
       </section>
 
       <section className="hubGrid">
@@ -160,10 +168,6 @@ export function ProjectHubClient() {
           >
             Import main skin
           </button>
-
-          <button type="button" onClick={refreshProjects} disabled={loading}>
-            Refresh projects
-          </button>
         </div>
 
         <div className="panel">
@@ -179,9 +183,9 @@ export function ProjectHubClient() {
                 </div>
 
                 <div className="inlineActions">
-                  <Link className="buttonLike primary" href={`/projects/${encodeURIComponent(project.id)}`}>
+                  <button type="button" className="primary" onClick={() => onOpenProject(project.id)}>
                     Open
-                  </Link>
+                  </button>
                   <button type="button" onClick={() => rename(project)} disabled={loading}>
                     Rename
                   </button>
