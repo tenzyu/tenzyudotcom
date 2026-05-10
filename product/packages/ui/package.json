@@ -4,10 +4,17 @@
   "private": true,
   "type": "module",
   "sideEffects": [
-    "./dist/styles.css"
+    "./dist/styles.css",
+    "./dist/workbench.css"
   ],
   "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
     "./styles.css": "./dist/styles.css",
+    "./workbench.css": "./dist/workbench.css",
     "./package.json": "./package.json",
     "./*": {
       "types": "./dist/*.d.ts",
@@ -46,13 +53,20 @@
   ],
   "scripts": {
     "clean": "rm -rf dist",
-    "build": "bun run clean && tsc -p tsconfig.build.json && bun scripts/fix-js-extensions.mjs && bun scripts/create-flat-public-entries.mjs && bun scripts/copy-assets.mjs && bun scripts/prune-private-dist-entries.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "bun run clean && nx vite:build && bun scripts/build-css.mjs",
+    "typecheck": "nx vite:typecheck",
     "prepack": "bun run build"
   },
   "devDependencies": {
     "@types/react": "*",
     "@types/react-dom": "*",
-    "typescript": "*"
+    "typescript": "^6.0.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "vite": "^8.0.11",
+    "vite-plugin-dts": "^5.0.0",
+    "@tailwindcss/postcss": "^4.2.1",
+    "@tailwindcss/typography": "^0.5.19",
+    "tailwindcss": "^4.2.1",
+    "postcss": "^8.5.6"
   }
 }
