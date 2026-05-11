@@ -36,14 +36,14 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "product/packages/linter",
-        "command": "bun run lint -- ../.."
+        "command": "bun run lint -- --project-root ../.. workspace-boundaries"
       }
     },
     "check": {
       "executor": "nx:run-commands",
       "options": {
         "cwd": "product/packages/linter",
-        "command": "bun run typecheck && bun run test"
+        "command": "bun run check"
       }
     }
   }
