@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority'
-import { cn } from '../../lib/cn'
+import { cn } from '@tenzyu/ui/cn'
 
 const gridVariants = cva('grid gap-[var(--tz-grid-gutter)]', {
   variants: {
@@ -16,7 +16,11 @@ const gridVariants = cva('grid gap-[var(--tz-grid-gutter)]', {
   },
 })
 
-function Grid({ className, columns, ...props }: React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof gridVariants>) {
+function Grid({
+  className,
+  columns,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof gridVariants>) {
   return <div className={cn(gridVariants({ columns }), className)} {...props} />
 }
 

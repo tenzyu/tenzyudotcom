@@ -1,4 +1,4 @@
-import { cn } from '../../lib/cn'
+import { cn } from '@tenzyu/ui/cn'
 import { Heading } from './heading'
 import { Text } from './text'
 
@@ -25,13 +25,22 @@ function SectionHeader({
         <Heading
           as="h2"
           size="h3"
-          className={cn(variant === 'underline' && 'border-b border-border/70 pb-2', titleClassName)}
+          className={cn(
+            variant === 'underline' && 'border-b border-border/70 pb-2',
+            titleClassName,
+          )}
         >
           {title}
         </Heading>
-        {variant === 'divider' ? <div className="h-px flex-1 bg-border/70" /> : null}
+        {variant === 'divider' ? (
+          <div className="h-px flex-1 bg-border/70" />
+        ) : null}
       </div>
-      {description ? <Text variant="muted" className={descriptionClassName}>{description}</Text> : null}
+      {description ? (
+        <Text variant="muted" className={descriptionClassName}>
+          {description}
+        </Text>
+      ) : null}
     </div>
   )
 }

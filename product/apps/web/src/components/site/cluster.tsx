@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority'
-import { cn } from '../../lib/cn'
+import { cn } from '@tenzyu/ui/cn'
 
 const clusterVariants = cva('flex flex-wrap items-center', {
   variants: {
@@ -22,8 +22,19 @@ const clusterVariants = cva('flex flex-wrap items-center', {
   },
 })
 
-function Cluster({ className, gap, justify, ...props }: React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof clusterVariants>) {
-  return <div className={cn(clusterVariants({ gap, justify }), className)} {...props} />
+function Cluster({
+  className,
+  gap,
+  justify,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> &
+  VariantProps<typeof clusterVariants>) {
+  return (
+    <div
+      className={cn(clusterVariants({ gap, justify }), className)}
+      {...props}
+    />
+  )
 }
 
 export { Cluster, clusterVariants }

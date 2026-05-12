@@ -1,35 +1,44 @@
-# @tenzyu/ui package boundary
+# @tenzyu/ui
 
-## Import policy
+`@tenzyu/ui` is the product-neutral React primitive UI package for tenzyudotcom.
 
-Use flat component subpaths for normal UI:
+It owns:
 
-```ts
-import { Button } from "@tenzyu/ui/button";
-import { Card, CardContent } from "@tenzyu/ui/card";
-import { Dialog, DialogContent } from "@tenzyu/ui/dialog";
+- design tokens and CSS variables
+- browser/WebView normalization
+- primitive React UI components
+- Storybook catalog for visual, accessibility, and variant review
+- variant vocabulary and component quality policy
+
+It does not own:
+
+- web page layout
+- workbench application layout
+- route-specific classes
+- app-specific animation
+- one-off product overrides
+- Next.js, Tauri, or domain-specific behavior
+
+Product-specific layout belongs to the product that uses it. Site layout belongs under `product/apps/web`. Workbench runtime layout belongs under `product/apps/osu-skin-workbench`.
+
+## Storybook
+
+```sh
+bun nx run ui:storybook
+bun nx run ui:build-storybook
+bun nx run ui:check-storybook-catalog
 ```
 
-The root export is intentionally curated and contains only lightweight,
-cross-runtime components. Heavy or environment-sensitive components are exposed
-through `advanced/*`:
+The Storybook taxonomy is intentionally stable:
 
-```ts
-import { Carousel } from "@tenzyu/ui/advanced/carousel";
-import { Toaster } from "@tenzyu/ui/advanced/sonner";
-```
+- `Design System/Foundations/*`
+- `Design System/Components/Actions/*`
+- `Design System/Components/Surfaces/*`
+- `Design System/Components/Forms/*`
+- `Design System/Components/Feedback/*`
+- `Design System/Components/Navigation/*`
+- `Design System/Components/Disclosure/*`
+- `Design System/Components/Data Display/*`
+- `Design System/Components/Rich/*`
 
-Load shared CSS explicitly from applications:
-
-```ts
-import "@tenzyu/ui/styles.css";
-import "@tenzyu/ui/workbench.css";
-```
-
-## Dependency contract
-
-React is a peer dependency. Advanced components use optional peer dependencies
-so applications only need to install the heavy packages they import.
-
-The package build keeps those optional peers in `devDependencies` to make
-typecheck, package smoke tests, and declaration generation deterministic.
+Every file in `src/components/ui/*.tsx` must be registered in `src/stories/_catalog.ts`.

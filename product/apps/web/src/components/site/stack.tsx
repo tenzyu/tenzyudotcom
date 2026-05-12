@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority'
-import { cn } from '../../lib/cn'
+import { cn } from '@tenzyu/ui/cn'
 
 const stackVariants = cva('flex flex-col', {
   variants: {
@@ -18,7 +18,11 @@ const stackVariants = cva('flex flex-col', {
   },
 })
 
-function Stack({ className, gap, ...props }: React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof stackVariants>) {
+function Stack({
+  className,
+  gap,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof stackVariants>) {
   return <div className={cn(stackVariants({ gap }), className)} {...props} />
 }
 

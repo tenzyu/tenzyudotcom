@@ -1,10 +1,16 @@
-import { cn } from '../../lib/cn'
+import { cn } from '@tenzyu/ui/cn'
 
 type LinkPrimitiveProps = React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   external?: boolean
 }
 
-function LinkPrimitive({ className, external, rel, target, ...props }: LinkPrimitiveProps) {
+function LinkPrimitive({
+  className,
+  external,
+  rel,
+  target,
+  ...props
+}: LinkPrimitiveProps) {
   return (
     <a
       className={cn(

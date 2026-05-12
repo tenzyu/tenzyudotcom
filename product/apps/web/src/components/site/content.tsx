@@ -1,4 +1,4 @@
-import { cn } from '../../lib/cn'
+import { cn } from '@tenzyu/ui/cn'
 
 type ContentSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'full'
 

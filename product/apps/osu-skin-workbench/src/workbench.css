@@ -1,7 +1,7 @@
 /*
- * @tenzyu/ui workbench runtime layer.
- * This file owns the reusable desktop/workbench runtime theme.
- * Component structure is provided by @tenzyu/ui.
+ * osu-skin-workbench runtime layout layer.
+ * This file owns application-specific desktop/workbench layout and density.
+ * @tenzyu/ui provides only design foundations and primitive React UI.
  */
 
 :root,
@@ -1028,4 +1028,3 @@ textarea {
   .comparePreview,
   .compareActions { grid-column: 2; }
 }
-
