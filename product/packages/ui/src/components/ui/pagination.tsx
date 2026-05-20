@@ -1,23 +1,18 @@
+import * as React from 'react'
+
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MoreHorizontalIcon,
 } from 'lucide-react'
 
-import { type Button, buttonVariants } from './button'
-import { cn } from '../../lib/cn'
-
-type PaginationProps = React.ComponentProps<'nav'> & {
-  ariaLabel?: string
-}
-
-function Pagination({ className, ariaLabel, ...props }: PaginationProps) {
+function Pagination({ className, ...props }: React.ComponentProps<'nav'>) {
   return (
-    // biome-ignore lint/a11y/useSemanticElements: XXX: shadcnui がそうしているから
     <nav
-      // biome-ignore lint/a11y/noRedundantRoles: XXX: shadcnui がそうしているから
       role="navigation"
-      aria-label={ariaLabel ?? 'pagination'}
+      aria-label="pagination"
       data-slot="pagination"
       className={cn('mx-auto flex w-full justify-center', className)}
       {...props}
@@ -32,7 +27,7 @@ function PaginationContent({
   return (
     <ul
       data-slot="pagination-content"
-      className={cn('flex flex-row items-center gap-1', className)}
+      className={cn('flex items-center gap-0.5', className)}
       {...props}
     />
   )
@@ -54,83 +49,75 @@ function PaginationLink({
   ...props
 }: PaginationLinkProps) {
   return (
-    <a
-      aria-current={isActive ? 'page' : undefined}
-      data-slot="pagination-link"
-      data-active={isActive}
-      className={cn(
-        buttonVariants({
-          variant: isActive ? 'outline' : 'ghost',
-          size,
-        }),
-        className,
-      )}
-      {...props}
+    <Button
+      variant={isActive ? 'outline' : 'ghost'}
+      size={size}
+      className={cn(className)}
+      nativeButton={false}
+      render={
+        <a
+          aria-current={isActive ? 'page' : undefined}
+          data-slot="pagination-link"
+          data-active={isActive}
+          {...props}
+        />
+      }
     />
   )
 }
 
-type PaginationControlProps = React.ComponentProps<typeof PaginationLink> & {
-  label?: string
-  ariaLabel?: string
-}
-
 function PaginationPrevious({
   className,
-  label,
-  ariaLabel,
+  text = 'Previous',
   ...props
-}: PaginationControlProps) {
+}: React.ComponentProps<typeof PaginationLink> & { text?: string }) {
   return (
     <PaginationLink
-      aria-label={ariaLabel ?? 'Go to previous page'}
+      aria-label="Go to previous page"
       size="default"
-      className={cn('gap-1 px-2.5 sm:pl-2.5', className)}
+      className={cn('pl-1.5!', className)}
       {...props}
     >
-      <ChevronLeftIcon />
-      <span className="hidden sm:block">{label ?? 'Previous'}</span>
+      <ChevronLeftIcon data-icon="inline-start" />
+      <span className="hidden sm:block">{text}</span>
     </PaginationLink>
   )
 }
 
 function PaginationNext({
   className,
-  label,
-  ariaLabel,
+  text = 'Next',
   ...props
-}: PaginationControlProps) {
+}: React.ComponentProps<typeof PaginationLink> & { text?: string }) {
   return (
     <PaginationLink
-      aria-label={ariaLabel ?? 'Go to next page'}
+      aria-label="Go to next page"
       size="default"
-      className={cn('gap-1 px-2.5 sm:pr-2.5', className)}
+      className={cn('pr-1.5!', className)}
       {...props}
     >
-      <span className="hidden sm:block">{label ?? 'Next'}</span>
-      <ChevronRightIcon />
+      <span className="hidden sm:block">{text}</span>
+      <ChevronRightIcon data-icon="inline-end" />
     </PaginationLink>
   )
 }
 
-type PaginationEllipsisProps = React.ComponentProps<'span'> & {
-  label?: string
-}
-
 function PaginationEllipsis({
   className,
-  label,
   ...props
-}: PaginationEllipsisProps) {
+}: React.ComponentProps<'span'>) {
   return (
     <span
       aria-hidden
       data-slot="pagination-ellipsis"
-      className={cn('flex size-9 items-center justify-center', className)}
+      className={cn(
+        "flex size-8 items-center justify-center [&_svg:not([class*='size-'])]:size-4",
+        className
+      )}
       {...props}
     >
-      <MoreHorizontalIcon className="size-4" />
-      <span className="sr-only">{label ?? 'More pages'}</span>
+      <MoreHorizontalIcon />
+      <span className="sr-only">More pages</span>
     </span>
   )
 }
@@ -138,10 +125,9 @@ function PaginationEllipsis({
 export {
   Pagination,
   PaginationContent,
-  PaginationLink,
-  PaginationItem,
-  PaginationPrevious,
-  PaginationNext,
   PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
 }
-
