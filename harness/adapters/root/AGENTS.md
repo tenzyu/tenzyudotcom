@@ -2,45 +2,33 @@
 schema: harness/v1
 kind: adapter
 id: adapter.root.agents
-title: Root AGENTS Adapter
+title: "Root AGENTS Adapter"
 status: active
-summary: Root Codex-style adapter that routes agents to canonical harness instructions.
+summary: "Root Codex-style adapter that routes agents through Atelier."
 tags:
   - harness
   - adapter
-  - agents
+  - root
+generated: true
+generator: atelier generate
+tool_source: "harness/adapters/tool/AGENTS.md"
+generated_at: "2026-06-02T12:43:05.317Z"
 ---
 
 # AGENTS.md
 
-Use `harness` as the canonical project memory and workflow system.
+Do not manually discover harness context first.
 
-## Start here
+Use Atelier.
 
-- `harness/canon/model.md`
-- `harness/policies/repository.md`
-- `harness/actions/workflows/README.md`
-- `harness/actions/roles/README.md`
-- `harness/policies/tools/git.md`
-- `harness/policies/tools/nx.md`
+```bash
+atelier run init --workflow isolated-run --intent "<request>"
+```
 
-## Operating rule
+Read `harness/runs/active/<RUN-ID>/context.md`.
 
-Do not load all harness knowledge by default.
+```bash
+atelier run close <RUN-ID>
+```
 
-For non-trivial work:
-
-1. choose a callable workflow
-2. assign the smallest safe role set
-3. load role-required knowledge
-4. execute the required phases
-5. record verification and handoff evidence
-
-## Required run artifacts
-
-- `brief.md`
-- `worklog.md`
-- `verification.md`
-- `handoff.md`
-- `plan.md` for non-trivial strategy
-- `review.md` for independent review
+Stable knowledge lives in `harness/`. Root adapters stay short and route agents into Atelier.

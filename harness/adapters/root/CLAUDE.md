@@ -2,41 +2,33 @@
 schema: harness/v1
 kind: adapter
 id: adapter.root.claude
-title: Root Claude Adapter
+title: "Root CLAUDE Adapter"
 status: active
-summary: Root Claude adapter that routes work to harness workflows, roles, and artifacts.
+summary: "Root Claude adapter that routes work through Atelier."
 tags:
   - harness
   - adapter
-  - claude
+  - root
+generated: true
+generator: atelier generate
+tool_source: "harness/adapters/tool/CLAUDE.md"
+generated_at: "2026-06-02T12:43:05.317Z"
 ---
 
 # CLAUDE.md
 
-Use `harness` as the canonical project memory and workflow system.
+Do not manually discover harness context first.
 
-Start with:
+Use Atelier.
 
-- `harness/canon/model.md`
-- `harness/policies/repository.md`
-- `harness/actions/workflows/README.md`
-- `harness/actions/roles/README.md`
+```bash
+atelier run init --workflow isolated-run --intent "<request>"
+```
 
-For non-trivial tasks, produce or update:
+Read `harness/runs/active/<RUN-ID>/context.md`.
 
-- `brief.md`
-- `plan.md`, when needed
-- `worklog.md`
-- `verification.md`
-- `review.md`, when acting as reviewer
-- `handoff.md`
+```bash
+atelier run close <RUN-ID>
+```
 
-Durable discoveries should be proposed as updates to:
-
-- `harness/knowledge/decisions/`
-- `harness/knowledge/lessons/`
-- `harness/knowledge/component-notes/`
-- `harness/knowledge/repo-map.md`
-- assigned role files when knowledge routing changes
-
-Do not treat tool-local memory as the repository source of truth.
+Stable knowledge lives in `harness/`. Root adapters stay short and route agents into Atelier.

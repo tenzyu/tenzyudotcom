@@ -1,8 +1,13 @@
 #!/usr/bin/env bun
 
 import path from 'node:path'
-import { buildContextPreview, normalizeContextMode, type ContextPreview } from './core/context'
+import {
+  buildContextPlan,
+  normalizeContextMode,
+  type ContextPlan,
+} from './core/context'
 import { runDoctor } from './core/doctor'
+import { generateGeneratedFiles, type GenerateResult } from './core/generate'
 import { compileIndexes, type IndexResult } from './core/indexer'
 import {
   promoteKnowledgeProposal,
@@ -10,7 +15,19 @@ import {
   rejectKnowledgeProposal,
   type KnowledgePromotionResult,
 } from './core/knowledge'
-import { closeRun, expandRunContext, initRun, type ContextExpandResult, type RunCloseResult } from './core/runs'
+import {
+  renameId,
+  type IdRenameChange,
+  type IdRenameResult,
+} from './core/rename'
+import {
+  closeRun,
+  expandRunContext,
+  initRun,
+  renderContextForOptions,
+  type ContextExpandResult,
+  type RunCloseResult,
+} from './core/runs'
 import type { Diagnostic, DoctorReport } from './core/schema'
 
 type BaseOptions = {
@@ -23,24 +40,31 @@ function usage() {
     'Usage:',
     '  atelier doctor [--json] [--fix] [--project-root <path>]',
     '  atelier index [--check] [--project-root <path>]',
-    '  atelier context preview --workflow <id> --role <id> [--role <id>] --path <path> --intent <text> [--mode compact|full|linked] [--required-only] [--json]',
+    '  atelier context plan --workflow <id> --role <id> [--role <id>] --path <path> --intent <text> [--mode compact|full|linked] [--required-only] [--json]',
+    '  atelier context render --workflow <id> --role <id> [--role <id>] --path <path> --intent <text> [--mode compact|full|linked] [--id <run-id>] [--json]',
     '  atelier context expand RUN-ID DOC-ID-OR-PATH [--json]',
     '  atelier run init --workflow <id> --role <id> [--role <id>] --path <path> --intent <text> [--mode compact|full|linked] [--id <run-id>] [--json]',
     '  atelier run close RUN-ID [--json]',
     '  atelier knowledge propose --from-run RUN-ID --kind <type> --title <title> [--tag <tag>] [--evidence <text>] [--why-recur <text>] [--why-not-covered <text>] [--json]',
     '  atelier knowledge promote PROPOSAL_PATH [--json]',
     '  atelier knowledge reject PROPOSAL_PATH [--reason <text>] [--json]',
+    '  atelier id rename OLD_ID NEW_ID [--write] [--json]',
+    '  atelier generate [--write] [--json]',
     '',
     'Commands:',
     '  doctor   Inspect harness Markdown for schema, link, ID, and stale path issues.',
     '  index    Compile generated harness indexes.',
-    '  context  Preview role-routed context without creating a run.',
-    '  run      Materialize a context preview into a run.',
+    '  context  Plan or render role-routed context without creating a run.',
+    '  run      Materialize a context render into a run.',
     '  knowledge Create, promote, or reject knowledge proposals from run evidence.',
+    '  id       Rename symbolic ids across the harness.',
+    '  generate Refresh generated skills and root adapters.',
   ].join('\n')
 }
 
-function parseBase(rest: readonly string[]): BaseOptions & { remaining: string[] } {
+function parseBase(
+  rest: readonly string[]
+): BaseOptions & { remaining: string[] } {
   let projectRoot = path.resolve(process.cwd())
   let json = false
   const remaining: string[] = []
@@ -109,11 +133,13 @@ function printHumanReport(report: DoctorReport, fix: boolean) {
   console.log('Atelier Doctor')
   console.log(`Documents: ${report.summary.documentCount}`)
   console.log(
-    `Diagnostics: ${report.summary.errorCount} errors, ${report.summary.warningCount} warnings, ${report.summary.infoCount} info`,
+    `Diagnostics: ${report.summary.errorCount} errors, ${report.summary.warningCount} warnings, ${report.summary.infoCount} info`
   )
 
   if (fix) {
-    console.log('--fix requested: no safe automatic fixes are implemented in this version.')
+    console.log(
+      '--fix requested: no safe automatic fixes are implemented in this version.'
+    )
   }
 
   if (report.diagnostics.length === 0) {
@@ -129,60 +155,77 @@ function printHumanReport(report: DoctorReport, fix: boolean) {
 
 function printIndexReport(result: IndexResult, check: boolean) {
   console.log('Atelier Index')
-  console.log(`Generated root: ${path.relative(process.cwd(), result.generatedRoot)}`)
+  console.log(
+    `Generated root: ${path.relative(process.cwd(), result.generatedRoot)}`
+  )
   if (check) {
-    console.log(result.staleFiles.length === 0 ? 'Generated indexes are fresh.' : 'Generated indexes are stale.')
+    console.log(
+      result.staleFiles.length === 0
+        ? 'Generated indexes are fresh.'
+        : 'Generated indexes are stale.'
+    )
   } else {
     console.log('Generated indexes written.')
   }
+  console.log(
+    `Doctor diagnostics: ${result.diagnosticSummary.errorCount} errors, ${result.diagnosticSummary.warningCount} warnings, ${result.diagnosticSummary.infoCount} info`
+  )
   if (result.staleFiles.length > 0) {
     console.log(`Stale files: ${result.staleFiles.join(', ')}`)
   }
 }
 
-function printContextPreview(preview: ContextPreview) {
-  console.log('Atelier Context Preview')
-  console.log(`Workflow: ${preview.workflowId}`)
-  console.log(`Roles: ${preview.roleIds.join(', ')}`)
-  console.log(`Path: ${preview.inputPath}`)
-  console.log(`Intent: ${preview.intent}`)
-  console.log(`Mode: ${preview.mode}`)
-  console.log(`Token Estimate: ${preview.budgetEstimate.tokens}/${preview.budgetEstimate.limit}`)
+function printContextPlan(plan: ContextPlan) {
+  console.log('Atelier Context Plan')
+  console.log(`Workflow: ${plan.workflowId}`)
+  console.log(`Roles: ${plan.roleIds.join(', ')}`)
+  console.log(`Path: ${plan.inputPath}`)
+  console.log(`Intent: ${plan.intent}`)
+  console.log(`Mode: ${plan.mode}`)
+  console.log(
+    `Token Estimate: ${plan.budgetEstimate.tokens}/${plan.budgetEstimate.limit}`
+  )
 
   console.log('\nRequired Context')
-  for (const document of preview.required) {
+  for (const document of plan.required) {
     console.log(`- ${document.path}: ${document.reasons.join('; ')}`)
   }
 
   console.log('\nOptional Context')
-  if (preview.optional.length === 0) console.log('- None')
-  for (const document of preview.optional) {
+  if (plan.optional.length === 0) console.log('- None')
+  for (const document of plan.optional) {
     console.log(`- ${document.path}: ${document.reasons.join('; ')}`)
   }
 
   console.log('\nSkipped Context')
-  if (preview.skipped.length === 0) console.log('- None')
-  for (const document of preview.skipped.slice(0, 40)) {
+  if (plan.skipped.length === 0) console.log('- None')
+  for (const document of plan.skipped.slice(0, 40)) {
     console.log(`- ${document.path}: ${document.reason}`)
   }
-  if (preview.skipped.length > 40) {
-    console.log(`- ... ${preview.skipped.length - 40} more skipped documents`)
+  if (plan.skipped.length > 40) {
+    console.log(`- ... ${plan.skipped.length - 40} more skipped documents`)
   }
 
   console.log('\nDiagnostics')
-  if (preview.diagnostics.length === 0) console.log('- None')
-  for (const diagnostic of preview.diagnostics) {
-    console.log(`- ${diagnostic.severity.toUpperCase()} ${diagnostic.code}: ${diagnostic.message}`)
+  if (plan.diagnostics.length === 0) console.log('- None')
+  for (const diagnostic of plan.diagnostics) {
+    console.log(
+      `- ${diagnostic.severity.toUpperCase()} ${diagnostic.code}: ${diagnostic.message}`
+    )
   }
 
-  console.log('\nNext Command')
-  console.log(preview.nextCommand)
+  console.log('\nNext Render Command')
+  console.log(plan.nextRenderCommand)
+  console.log('\nNext Run Init Command')
+  console.log(plan.nextRunInitCommand)
 }
 
 function printContextExpand(result: ContextExpandResult, projectRoot: string) {
   console.log('Atelier Context Expand')
   console.log(`Run: ${result.runId}`)
-  console.log(`Status: ${result.alreadyExpanded ? 'already expanded' : 'expanded'}`)
+  console.log(
+    `Status: ${result.alreadyExpanded ? 'already expanded' : 'expanded'}`
+  )
   console.log(`Document: ${result.expandedDocument.path}`)
   console.log(`Context: ${path.relative(projectRoot, result.contextPath)}`)
   console.log(`Manifest: ${path.relative(projectRoot, result.manifestPath)}`)
@@ -191,7 +234,9 @@ function printContextExpand(result: ContextExpandResult, projectRoot: string) {
 function printCloseReport(result: RunCloseResult, projectRoot: string) {
   console.log('Atelier Run Close')
   console.log(`Run: ${result.runId}`)
-  console.log(`Status: ${result.ok ? (result.alreadyClosed ? 'already closed' : 'closed') : 'blocked'}`)
+  console.log(
+    `Status: ${result.ok ? (result.alreadyClosed ? 'already closed' : 'closed') : 'blocked'}`
+  )
   console.log(`Non-trivial: ${result.nonTrivial ? 'yes' : 'no'}`)
   console.log(`Review required: ${result.reviewRequired ? 'yes' : 'no'}`)
   if (result.moved) {
@@ -205,15 +250,22 @@ function printCloseReport(result: RunCloseResult, projectRoot: string) {
   }
 }
 
-function printKnowledgePromotion(result: KnowledgePromotionResult, projectRoot: string) {
+function printKnowledgePromotion(
+  result: KnowledgePromotionResult,
+  projectRoot: string
+) {
   console.log('Atelier Knowledge Promote')
   console.log(`Status: ${result.ok ? 'promoted' : 'blocked'}`)
   if (result.promotedId) console.log(`ID: ${result.promotedId}`)
-  if (result.destinationPath) console.log(`Destination: ${path.relative(projectRoot, result.destinationPath)}`)
+  if (result.destinationPath)
+    console.log(
+      `Destination: ${path.relative(projectRoot, result.destinationPath)}`
+    )
 
   console.log('\nDuplicate Candidates')
   if (result.duplicateCandidates.length === 0) console.log('- None')
-  for (const candidate of result.duplicateCandidates) console.log(`- ${candidate}`)
+  for (const candidate of result.duplicateCandidates)
+    console.log(`- ${candidate}`)
 
   console.log('\nRole Bundle Impact')
   if (result.roleBundleImpact.length === 0) console.log('- None')
@@ -221,7 +273,87 @@ function printKnowledgePromotion(result: KnowledgePromotionResult, projectRoot: 
 
   console.log('\nDiagnostics')
   if (result.diagnostics.length === 0) console.log('- None')
-  for (const diagnostic of result.diagnostics) console.log(`- ${formatDiagnostic(diagnostic)}`)
+  for (const diagnostic of result.diagnostics)
+    console.log(`- ${formatDiagnostic(diagnostic)}`)
+}
+
+function printRenameChanges(label: string, changes: readonly IdRenameChange[]) {
+  console.log(`\n${label}`)
+  if (changes.length === 0) {
+    console.log('- None')
+    return
+  }
+  for (const change of changes) {
+    const fieldSuffix = change.field ? ` (${change.field})` : ''
+    console.log(
+      `- ${change.path}${fieldSuffix}: ${change.kind} x${change.count}`
+    )
+    for (const sample of change.samples) console.log(`    ${sample}`)
+  }
+}
+
+function printIdRename(
+  result: IdRenameResult,
+  projectRoot: string,
+  write: boolean
+) {
+  const mode = write ? (result.written ? 'written' : 'preview') : 'preview'
+  console.log('Atelier ID Rename')
+  console.log(`Mode: ${mode}`)
+  console.log(`Old ID: ${result.oldId}`)
+  console.log(`New ID: ${result.newId}`)
+  if (result.oldPath) {
+    console.log(`Owner: ${result.oldPath}`)
+  }
+
+  const sourceChanges = (result.written ? result.changes : result.preview).filter(
+    (change) =>
+      change.kind !== 'json-string' && change.kind !== 'manifest'
+  )
+  const generatedChanges = (result.written ? result.changes : result.preview).filter(
+    (change) =>
+      change.kind === 'json-string' || change.kind === 'manifest'
+  )
+
+  printRenameChanges('Source File Changes', sourceChanges)
+  printRenameChanges('Generated File Changes', generatedChanges)
+
+  console.log('\nDiagnostics')
+  if (result.diagnostics.length === 0) console.log('- None')
+  for (const diagnostic of result.diagnostics) {
+    console.log(`- ${formatDiagnostic({ ...diagnostic, path: diagnostic.path ?? path.relative(projectRoot, diagnostic.path ?? '.') })}`)
+  }
+
+  if (!result.written && result.preview.length > 0) {
+    console.log('\nNext Commands')
+    for (const command of result.nextCommands) console.log(command)
+  }
+}
+
+function printGenerate(
+  result: GenerateResult,
+  projectRoot: string,
+  write: boolean
+) {
+  console.log('Atelier Generate')
+  console.log(`Mode: ${write ? 'written' : 'preview'}`)
+  console.log(`Generated root: ${path.relative(projectRoot, result.generatedRoot)}`)
+  console.log(`Adapter root: ${path.relative(projectRoot, result.adapterRoot)}`)
+  console.log(`Files: ${result.files.length}`)
+
+  for (const file of result.files) {
+    console.log(`- ${path.relative(projectRoot, file.absolutePath)} (${file.kind})`)
+  }
+
+  console.log('\nDiagnostics')
+  if (result.diagnostics.length === 0) console.log('- None')
+  for (const diagnostic of result.diagnostics)
+    console.log(`- ${formatDiagnostic(diagnostic)}`)
+
+  if (!write && result.files.length > 0) {
+    console.log('\nNext Commands')
+    for (const command of result.nextCommands) console.log(command)
+  }
 }
 
 function hasErrorDiagnostic(diagnostics: readonly Diagnostic[]) {
@@ -237,7 +369,11 @@ export async function runCli(argv: readonly string[]) {
   }
 
   if (command === 'doctor') {
-    const base = parseBase([subcommand, ...restRaw].filter((value): value is string => value !== undefined))
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
     const fix = base.remaining.includes('--fix')
     const unknown = base.remaining.filter((arg) => arg !== '--fix')
     if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
@@ -254,14 +390,33 @@ export async function runCli(argv: readonly string[]) {
   }
 
   if (command === 'index') {
-    const base = parseBase([subcommand, ...restRaw].filter((value): value is string => value !== undefined))
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
     const check = base.remaining.includes('--check')
     const unknown = base.remaining.filter((arg) => arg !== '--check')
     if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
-    const result = compileIndexes({ projectRoot: base.projectRoot, check, write: !check })
+    const result = compileIndexes({
+      projectRoot: base.projectRoot,
+      check,
+      write: !check,
+    })
 
     if (base.json) {
-      console.log(JSON.stringify({ ok: result.ok, generatedRoot: result.generatedRoot, staleFiles: result.staleFiles }, null, 2))
+      console.log(
+        JSON.stringify(
+          {
+            ok: result.ok,
+            generatedRoot: result.generatedRoot,
+            staleFiles: result.staleFiles,
+            diagnosticSummary: result.diagnosticSummary,
+          },
+          null,
+          2
+        )
+      )
     } else {
       printIndexReport(result, check)
     }
@@ -269,11 +424,12 @@ export async function runCli(argv: readonly string[]) {
     return result.ok ? 0 : 1
   }
 
-  if (command === 'context' && subcommand === 'preview') {
+  if (command === 'context' && subcommand === 'plan') {
     const base = parseBase(restRaw)
     const roles = readRepeatedOption(base.remaining, '--role')
-    if (roles.length === 0) throw new Error('--role requires at least one value')
-    const preview = buildContextPreview({
+    if (roles.length === 0)
+      throw new Error('--role requires at least one value')
+    const plan = buildContextPlan({
       projectRoot: base.projectRoot,
       workflowId: readRequiredOption(base.remaining, '--workflow'),
       roleIds: roles,
@@ -284,20 +440,47 @@ export async function runCli(argv: readonly string[]) {
     })
 
     if (base.json) {
-      console.log(JSON.stringify(preview, null, 2))
+      console.log(JSON.stringify(plan, null, 2))
     } else {
-      printContextPreview(preview)
+      printContextPlan(plan)
     }
 
-    return hasErrorDiagnostic(preview.diagnostics) ? 1 : 0
+    return hasErrorDiagnostic(plan.diagnostics) ? 1 : 0
+  }
+
+  if (command === 'context' && subcommand === 'render') {
+    const base = parseBase(restRaw)
+    const roles = readRepeatedOption(base.remaining, '--role')
+    if (roles.length === 0)
+      throw new Error('--role requires at least one value')
+    const rendered = renderContextForOptions({
+      projectRoot: base.projectRoot,
+      workflowId: readRequiredOption(base.remaining, '--workflow'),
+      roleIds: roles,
+      inputPath: readRequiredOption(base.remaining, '--path'),
+      intent: readRequiredOption(base.remaining, '--intent'),
+      requiredOnly: base.remaining.includes('--required-only'),
+      mode: normalizeContextMode(readOptionalOption(base.remaining, '--mode')),
+      runId: readOptionalOption(base.remaining, '--id'),
+    })
+
+    if (base.json) {
+      console.log(JSON.stringify(rendered, null, 2))
+    } else {
+      console.log(rendered.context)
+    }
+
+    return hasErrorDiagnostic(rendered.plan.diagnostics) ? 1 : 0
   }
 
   if (command === 'context' && subcommand === 'expand') {
     const base = parseBase(restRaw)
     const runId = base.remaining[0]
     const reference = base.remaining[1]
-    if (!runId || !reference) throw new Error('context expand requires RUN-ID and DOC-ID-OR-PATH')
-    if (base.remaining.length > 2) throw new Error(`Unknown argument: ${base.remaining[2]}`)
+    if (!runId || !reference)
+      throw new Error('context expand requires RUN-ID and DOC-ID-OR-PATH')
+    if (base.remaining.length > 2)
+      throw new Error(`Unknown argument: ${base.remaining[2]}`)
 
     const result = expandRunContext({
       projectRoot: base.projectRoot,
@@ -317,7 +500,8 @@ export async function runCli(argv: readonly string[]) {
   if (command === 'run' && subcommand === 'init') {
     const base = parseBase(restRaw)
     const roles = readRepeatedOption(base.remaining, '--role')
-    if (roles.length === 0) throw new Error('--role requires at least one value')
+    if (roles.length === 0)
+      throw new Error('--role requires at least one value')
     const result = initRun({
       projectRoot: base.projectRoot,
       workflowId: readRequiredOption(base.remaining, '--workflow'),
@@ -337,18 +521,22 @@ export async function runCli(argv: readonly string[]) {
             briefPath: result.briefPath,
             contextPath: result.contextPath,
             manifestPath: result.manifestPath,
-            diagnostics: result.preview.diagnostics,
+            diagnostics: result.plan.diagnostics,
           },
           null,
-          2,
-        ),
+          2
+        )
       )
     } else {
       console.log('Atelier Run Init')
       console.log(`Run: ${result.runId}`)
       console.log(`Path: ${path.relative(base.projectRoot, result.runPath)}`)
-      console.log(`Context: ${path.relative(base.projectRoot, result.contextPath)}`)
-      console.log(`Manifest: ${path.relative(base.projectRoot, result.manifestPath)}`)
+      console.log(
+        `Context: ${path.relative(base.projectRoot, result.contextPath)}`
+      )
+      console.log(
+        `Manifest: ${path.relative(base.projectRoot, result.manifestPath)}`
+      )
     }
 
     return 0
@@ -358,7 +546,8 @@ export async function runCli(argv: readonly string[]) {
     const base = parseBase(restRaw)
     const runId = base.remaining[0]
     if (!runId) throw new Error('run close requires RUN-ID')
-    if (base.remaining.length > 1) throw new Error(`Unknown argument: ${base.remaining[1]}`)
+    if (base.remaining.length > 1)
+      throw new Error(`Unknown argument: ${base.remaining[1]}`)
 
     const result = closeRun({
       projectRoot: base.projectRoot,
@@ -391,7 +580,9 @@ export async function runCli(argv: readonly string[]) {
       console.log(JSON.stringify(result, null, 2))
     } else {
       console.log('Atelier Knowledge Propose')
-      console.log(`Proposal: ${path.relative(base.projectRoot, result.proposalPath)}`)
+      console.log(
+        `Proposal: ${path.relative(base.projectRoot, result.proposalPath)}`
+      )
     }
 
     return 0
@@ -400,8 +591,10 @@ export async function runCli(argv: readonly string[]) {
   if (command === 'knowledge' && subcommand === 'promote') {
     const base = parseBase(restRaw)
     const proposalPath = base.remaining[0]
-    if (!proposalPath) throw new Error('knowledge promote requires PROPOSAL_PATH')
-    if (base.remaining.length > 1) throw new Error(`Unknown argument: ${base.remaining[1]}`)
+    if (!proposalPath)
+      throw new Error('knowledge promote requires PROPOSAL_PATH')
+    if (base.remaining.length > 1)
+      throw new Error(`Unknown argument: ${base.remaining[1]}`)
 
     const result = promoteKnowledgeProposal({
       projectRoot: base.projectRoot,
@@ -420,7 +613,8 @@ export async function runCli(argv: readonly string[]) {
   if (command === 'knowledge' && subcommand === 'reject') {
     const base = parseBase(restRaw)
     const proposalPath = base.remaining[0]
-    if (!proposalPath) throw new Error('knowledge reject requires PROPOSAL_PATH')
+    if (!proposalPath)
+      throw new Error('knowledge reject requires PROPOSAL_PATH')
     const reason = readOptionalOption(base.remaining, '--reason')
 
     const result = rejectKnowledgeProposal({
@@ -433,10 +627,64 @@ export async function runCli(argv: readonly string[]) {
       console.log(JSON.stringify(result, null, 2))
     } else {
       console.log('Atelier Knowledge Reject')
-      console.log(`Archived: ${path.relative(base.projectRoot, result.archivedPath)}`)
+      console.log(
+        `Archived: ${path.relative(base.projectRoot, result.archivedPath)}`
+      )
     }
 
     return 0
+  }
+
+  if (command === 'id' && subcommand === 'rename') {
+    const base = parseBase(restRaw)
+    const oldId = base.remaining[0]
+    const newId = base.remaining[1]
+    if (!oldId || !newId)
+      throw new Error('id rename requires OLD_ID and NEW_ID')
+    const write = base.remaining.includes('--write')
+    const unknown = base.remaining
+      .slice(2)
+      .filter((arg) => arg !== '--write')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    const result = renameId({
+      projectRoot: base.projectRoot,
+      oldId,
+      newId,
+      write,
+    })
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      printIdRename(result, base.projectRoot, write)
+    }
+
+    return result.ok ? 0 : 1
+  }
+
+  if (command === 'generate') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const write = base.remaining.includes('--write')
+    const unknown = base.remaining.filter((arg) => arg !== '--write')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    const result = generateGeneratedFiles({
+      projectRoot: base.projectRoot,
+      write,
+    })
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      printGenerate(result, base.projectRoot, write)
+    }
+
+    return result.ok ? 0 : 1
   }
 
   console.log(usage())

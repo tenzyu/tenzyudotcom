@@ -4,12 +4,12 @@ kind: workflow
 id: workflow.isolated-run
 title: Isolated Run
 status: active
-callable: true
 summary: Execute non-trivial mutable work through one bounded run with evidence and handoff.
 tags:
   - harness
   - workflow
   - isolated-run
+callable: true
 phases:
   - phase.intake
   - phase.worktree-isolation
@@ -19,6 +19,18 @@ phases:
   - phase.verification
   - phase.review
   - phase.handoff
+  - phase.knowledge-promotion
+  - phase.adr-distillation
+required_phases:
+  - phase.intake
+  - phase.investigation
+  - phase.implementation
+  - phase.verification
+  - phase.handoff
+conditional_phases:
+  - phase.worktree-isolation
+  - phase.planning
+  - phase.review
   - phase.knowledge-promotion
   - phase.adr-distillation
 ---

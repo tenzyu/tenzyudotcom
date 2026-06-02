@@ -46,7 +46,7 @@ Without a compiler and operation layer, the harness tends to decay through:
 - stale paths
 - broken Markdown links
 - duplicated guidance
-- old `harness/ai-org` references
+- old `legacy ai-org path` references
 - inconsistent role and workflow references
 - knowledge that no role ever selects
 - role files that require broad manual search
@@ -80,7 +80,7 @@ Atelier selects context from the harness without requiring agents to manually se
 It must support queries such as:
 
 ```bash
-atelier context preview \
+atelier context plan \
   --workflow workflow.isolated-run \
   --role role.domain.web-app-engineer \
   --path product/apps/web \
@@ -141,7 +141,7 @@ full
   embed required source bodies when practical
 
 linked
-  link-centered mode for low-cost preview or human checks
+  link-centered mode for low-cost plan review or human checks
 ```
 
 Additional context may be expanded only when the context pack allows it, the
@@ -172,7 +172,7 @@ Atelier must detect corruption and drift.
 - unresolved symbolic references
 - broken Markdown links
 - old path references
-- stale `harness/ai-org` references
+- stale `legacy ai-org path` references
 - workflows referencing missing phases
 - roles referencing missing documents
 - context manifests with hash mismatches
@@ -341,6 +341,21 @@ Level 3: Generated Data
 
 Completed run history should be readable and searchable, but it should not be forced through every future schema migration.
 
+
+### 4.7 Maintainer Decisions For Source Contracts
+
+The current source-contract policy is intentionally asymmetric. It minimizes manual maintenance while preserving reproducibility.
+
+- Completed run history is loose historical text. It should not be forced through future frontmatter migrations.
+- Knowledge must not manually point back to roles. Role-to-knowledge relationships are produced by role selectors and generated indexes.
+- Knowledge may keep intrinsic signals such as `read_when` and `skip_when`, but not callable-skill fields.
+- Legacy display fields such as `impactDescription`, `chapter`, `name`, `description`, and `user-invocable` belong under `x.legacy` when preservation is useful. They are not routing fields.
+- Tags must be YAML arrays. Scalar comma-separated tags are invalid for deterministic indexing.
+- Domain roles must declare routing metadata with `selectors` and `pinned` context.
+- Root and tool adapters must route non-trivial work through `atelier run init` and `atelier run close`.
+- Small direct edits to existing knowledge are allowed when the correction is narrow and obvious. New durable knowledge should go through proposal and promotion.
+- Current harness guidance must not reference removed legacy paths. Historical completed runs may keep historical text.
+
 ## 5. Source Layout
 
 ### 5.1 Authored Sources
@@ -380,33 +395,24 @@ Generated files are cache artifacts. They must be reproducible from repository s
 
 ### 5.3 Implementation Location
 
-Atelier implementation should live under repository tooling first:
-
-```text
-repo-ops/
-  harness/
-    core/
-      docs.ts
-      frontmatter.ts
-      index.ts
-      doctor.ts
-      context.ts
-      runs.ts
-      knowledge.ts
-      ids.ts
-      repo-map.ts
-    cli.ts
-```
-
-If the code becomes reusable across products, it may later be promoted to a package.
-
-The future UI may live under:
+Atelier currently lives as a CLI-first application under:
 
 ```text
 product/apps/atelier/
+  src/core/
+    docs.ts
+    frontmatter.ts
+    indexer.ts
+    doctor.ts
+    context.ts
+    runs.ts
+    knowledge.ts
+  src/cli.ts
 ```
 
-The UI must call the same core operations and must not become a separate source of truth.
+The app must keep core operations reusable from CLI, future MCP tools, and future GUI surfaces.
+
+If the code becomes useful outside the app boundary, only the shared core may later be promoted to a package. The UI, when added, must call the same core operations and must not become a separate source of truth.
 
 ## 6. Document Model
 
@@ -715,17 +721,17 @@ Build generated JSON indexes.
 
 `--check` fails if generated artifacts are stale.
 
-### 8.3 Context Preview
+### 8.3 Context Plan
 
 ```bash
-atelier context preview \
+atelier context plan \
   --workflow workflow.isolated-run \
   --role role.domain.web-app-engineer \
   --path product/apps/web \
   --intent "fix server action auth"
 ```
 
-The preview must not create a run by default.
+The plan command must not create a run by default.
 
 Output must include:
 
@@ -735,9 +741,31 @@ Output must include:
 - reasons
 - warnings
 - token estimate
+- command to render the context pack
 - command to materialize a run
 
-### 8.4 Run Init
+### 8.4 Context Render
+
+```bash
+atelier context render \
+  --workflow workflow.isolated-run \
+  --role role.domain.web-app-engineer \
+  --path product/apps/web \
+  --intent "fix server action auth" \
+  --mode compact
+```
+
+Render prints the actual agent-readable `context.md` body without creating a run.
+
+Modes must affect rendered output:
+
+- `linked`: links and reasons only.
+- `compact`: compiled excerpts of required context.
+- `full`: larger required source bodies when practical.
+
+Render is the command to use when a human wants to inspect what an agent will actually read.
+
+### 8.5 Run Init
 
 ```bash
 atelier run init \
@@ -952,7 +980,7 @@ Future tools:
 ```text
 atelier.doctor
 atelier.index
-atelier.context.preview
+atelier.context.plan
 atelier.run.init
 atelier.run.status
 atelier.run.close
@@ -1002,7 +1030,7 @@ Initial screens:
 - selectors
 - documents no longer reachable
 
-### Context Preview
+### Context Plan
 
 - workflow
 - role
@@ -1086,7 +1114,7 @@ It must not silently:
 
 Atelier must protect context windows.
 
-Context preview must show:
+Context plan must show:
 
 - estimated token count
 - required tokens
@@ -1097,9 +1125,9 @@ Context preview must show:
 Context selection must support limits:
 
 ```bash
-atelier context preview --budget 12000
-atelier context preview --required-only
-atelier context preview --include-optional known-problems
+atelier context plan --budget 12000
+atelier context plan --required-only
+atelier context plan --include-optional known-problems
 ```
 
 Large documents may later support generated summaries, but summaries must be traceable to source documents.
@@ -1112,7 +1140,7 @@ Atelier MVP is acceptable when:
 - `atelier index` generates `docs.json`, `ids.json`, and `diagnostics.json`
 - role files can be parsed into routable objects
 - workflow files can be parsed as callable objects
-- `atelier context preview` returns deterministic selected context for role + path + workflow
+- `atelier context plan` returns deterministic selected context for role + path + workflow
 - `atelier run init` creates `brief.md`, `context.md`, and `context.manifest.json`
 - `atelier run close` blocks missing verification and handoff for non-trivial runs
 - generated output is reproducible

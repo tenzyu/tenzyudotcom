@@ -2,38 +2,33 @@
 schema: harness/v1
 kind: adapter
 id: adapter.root.gemini
-title: Root Gemini Adapter
+title: "Root GEMINI Adapter"
 status: active
-summary: Root Gemini adapter that routes work to canonical harness context.
+summary: "Root Gemini adapter that routes work through Atelier."
 tags:
   - harness
   - adapter
-  - gemini
+  - root
+generated: true
+generator: atelier generate
+tool_source: "harness/adapters/tool/GEMINI.md"
+generated_at: "2026-06-02T12:43:05.317Z"
 ---
 
 # GEMINI.md
 
-Canonical AI organization files live under `harness`.
+Do not manually discover harness context first.
 
-Also read `harness/policies/repository.md` for repository-local engineering constraints.
+Use Atelier.
 
-Relevant starting points:
+```bash
+atelier run init --workflow isolated-run --intent "<request>"
+```
 
-@./harness/canon/model.md
-@./harness/canon/charter.md
-@./harness/policies/decision.md
-@./harness/policies/context-budget.md
-@./harness/actions/README.md
-@./harness/actions/workflows/README.md
-@./harness/actions/roles/README.md
-@./harness/policies/tools/git.md
-@./harness/policies/tools/nx.md
-@./harness/policies/tools/tenzyu-linter.md
+Read `harness/runs/active/<RUN-ID>/context.md`.
 
-For non-trivial work:
+```bash
+atelier run close <RUN-ID>
+```
 
-1. choose a workflow from `harness/actions/workflows/README.md`
-2. assign roles from `harness/actions/roles/README.md`
-3. load only the knowledge required by assigned roles
-4. execute the workflow phases
-5. record verification and handoff evidence
+Stable knowledge lives in `harness/`. Root adapters stay short and route agents into Atelier.
