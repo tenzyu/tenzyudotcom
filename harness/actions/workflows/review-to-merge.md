@@ -1,6 +1,10 @@
-# Workflow: Review to Merge
+# Workflow: Review To Merge
 
 Use this workflow after review findings are available.
+
+## Role assignment
+
+Use the role that owns the fix area. Keep `roles/core/reviewer.md` available for final confirmation when findings were blocking.
 
 ## Steps
 
@@ -14,3 +18,4 @@ Use this workflow after review findings are available.
 
 - Do not merge with unresolved blocking findings.
 - Do not treat reviewer approval as a replacement for verification evidence.
+- Do not hide follow-up work inside the merge.
