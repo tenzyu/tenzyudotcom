@@ -11,6 +11,13 @@ import {
 } from './context'
 import { parseFrontmatter } from './frontmatter'
 import { runDoctor } from './doctor'
+import {
+  diagnosticMessageWithRecovery,
+  nextActionsForRunInit,
+  runPolicyForWorkflow,
+  type AtelierNextAction,
+  type AtelierRunPolicy,
+} from './llm-protocol'
 import { asStringArray, type Diagnostic, type HarnessDocument } from './schema'
 
 export type RunInitOptions = ContextPlanOptions & {
@@ -24,6 +31,8 @@ export type RunInitResult = {
   contextPath: string
   briefPath: string
   plan: ContextPlan
+  policy: AtelierRunPolicy
+  nextActions: AtelierNextAction[]
 }
 
 export type ContextRenderOptions = ContextPlanOptions & {
@@ -41,6 +50,36 @@ export type ContextRenderResult = {
 export type RunCloseOptions = {
   projectRoot?: string
   runId: string
+}
+
+export type RunStatusOptions = {
+  projectRoot?: string
+  runId: string
+}
+
+export type RunStatusResult = {
+  runId: string
+  runPath: string
+  completed: boolean
+  workflowId: string | null
+  roleIds: string[]
+  inputPath: string | null
+  intent: string | null
+  contextMode: string | null
+  artifacts: {
+    brief: boolean
+    context: boolean
+    manifest: boolean
+    worklog: boolean
+    verification: boolean
+    handoff: boolean
+    review: boolean
+    plan: boolean
+  }
+  missingArtifacts: string[]
+  requiredArtifacts: string[]
+  openKnowledgeProposals: string[]
+  diagnostics: Diagnostic[]
 }
 
 export type RunCloseResult = {
@@ -75,6 +114,7 @@ type RunManifest = {
   workflowId?: unknown
   roleIds?: unknown
   inputPath?: unknown
+  intent?: unknown
   contextMode?: unknown
   selectedDocuments?: unknown
   expandedDocuments?: unknown
@@ -335,7 +375,7 @@ function hasUnjustifiedSkippedChecks(verification: string) {
   })
 }
 
-function renderBrief(runId: string, options: RunInitOptions) {
+function renderBrief(runId: string, plan: ContextPlan) {
   return [
     '---',
     'schema: harness/v1',
@@ -343,7 +383,7 @@ function renderBrief(runId: string, options: RunInitOptions) {
     `id: run.active.${runId.toLowerCase()}.brief`,
     `title: ${yamlString(`${runId} Brief`)}`,
     'status: active',
-    `summary: ${yamlString(options.intent)}`,
+    `summary: ${yamlString(plan.intent)}`,
     'tags:',
     '  - harness',
     '  - run',
@@ -353,13 +393,13 @@ function renderBrief(runId: string, options: RunInitOptions) {
     '',
     '## Intent',
     '',
-    options.intent,
+    plan.intent,
     '',
     '## Inputs',
     '',
-    `- Workflow: \`${options.workflowId}\``,
-    `- Roles: ${options.roleIds.map((roleId) => `\`${roleId}\``).join(', ')}`,
-    `- Path: \`${options.inputPath}\``,
+    `- Workflow: \`${plan.workflowId}\``,
+    `- Roles: ${plan.roleIds.map((roleId) => `\`${roleId}\``).join(', ')}`,
+    `- Path: \`${plan.inputPath}\``,
     '',
     '## Scope',
     '',
@@ -489,7 +529,12 @@ function renderContext(projectRoot: string, runId: string, runPath: string, plan
   ].join('\n')
 }
 
-function manifest(runId: string, plan: ContextPlan) {
+function manifest(
+  runId: string,
+  plan: ContextPlan,
+  policy: AtelierRunPolicy,
+  nextActions: AtelierNextAction[]
+) {
   return {
     runId,
     workflowId: plan.workflowId,
@@ -509,6 +554,8 @@ function manifest(runId: string, plan: ContextPlan) {
     expandedDocuments: [],
     skippedDocuments: plan.skipped,
     diagnostics: plan.diagnostics,
+    policy,
+    nextActions,
     generatedAt: new Date().toISOString(),
     budgetEstimate: plan.budgetEstimate,
   }
@@ -519,7 +566,7 @@ export function renderContextForOptions(options: ContextRenderOptions): ContextR
   const plan = buildContextPlan(options)
   const blockingDiagnostic = plan.diagnostics.find((diagnostic) => diagnostic.severity === 'error')
   if (blockingDiagnostic) {
-    throw new Error(`${blockingDiagnostic.code}: ${blockingDiagnostic.message}`)
+    throw new Error(diagnosticMessageWithRecovery(blockingDiagnostic))
   }
 
   const runId = options.runId ?? deterministicRunId(options)
@@ -529,7 +576,7 @@ export function renderContextForOptions(options: ContextRenderOptions): ContextR
     runId,
     runPath,
     context: renderContext(projectRoot, runId, runPath, plan),
-    manifest: manifest(runId, plan),
+    manifest: manifest(runId, plan, runPolicyForWorkflow(plan.workflowId), []),
     plan,
   }
 }
@@ -539,7 +586,7 @@ export function initRun(options: RunInitOptions): RunInitResult {
   const plan = buildContextPlan(options)
   const blockingDiagnostic = plan.diagnostics.find((diagnostic) => diagnostic.severity === 'error')
   if (blockingDiagnostic) {
-    throw new Error(`${blockingDiagnostic.code}: ${blockingDiagnostic.message}`)
+    throw new Error(diagnosticMessageWithRecovery(blockingDiagnostic))
   }
   const runId = options.runId ?? deterministicRunId(options)
   const runPath = path.join(projectRoot, 'harness/runs/active', runId)
@@ -553,10 +600,12 @@ export function initRun(options: RunInitOptions): RunInitResult {
   const briefPath = path.join(runPath, 'brief.md')
   const contextPath = path.join(runPath, 'context.md')
   const manifestPath = path.join(runPath, 'context.manifest.json')
+  const policy = runPolicyForWorkflow(plan.workflowId)
+  const nextActions = nextActionsForRunInit(projectRoot, contextPath, plan.workflowId)
 
-  writeFileSync(briefPath, `${renderBrief(runId, options)}\n`)
+  writeFileSync(briefPath, `${renderBrief(runId, plan)}\n`)
   writeFileSync(contextPath, `${renderContext(projectRoot, runId, runPath, plan)}\n`)
-  writeFileSync(manifestPath, `${JSON.stringify(manifest(runId, plan), null, 2)}\n`)
+  writeFileSync(manifestPath, `${JSON.stringify(manifest(runId, plan, policy, nextActions), null, 2)}\n`)
 
   return {
     runId,
@@ -565,6 +614,8 @@ export function initRun(options: RunInitOptions): RunInitResult {
     contextPath,
     briefPath,
     plan,
+    policy,
+    nextActions,
   }
 }
 
@@ -628,6 +679,131 @@ export function expandRunContext(options: ContextExpandOptions): ContextExpandRe
     manifestPath,
     expandedDocument: selected,
     alreadyExpanded,
+  }
+}
+
+export function runStatus(options: RunStatusOptions): RunStatusResult {
+  const projectRoot = path.resolve(options.projectRoot ?? process.cwd())
+  const activePath = path.join(projectRoot, 'harness/runs/active', options.runId)
+  const completedPath = path.join(projectRoot, 'harness/runs/completed', options.runId)
+  const runPath = existsSync(activePath)
+    ? activePath
+    : existsSync(completedPath)
+      ? completedPath
+      : activePath
+  const runRelativePath = toPosixPath(path.relative(projectRoot, runPath))
+  const diagnostics: Diagnostic[] = []
+
+  if (!existsSync(runPath)) {
+    diagnostics.push({
+      code: 'MISSING_RUN_ARTIFACT',
+      severity: 'error',
+      message: `Run was not found under harness/runs/active or harness/runs/completed: ${options.runId}`,
+    })
+    return {
+      runId: options.runId,
+      runPath,
+      completed: false,
+      workflowId: null,
+      roleIds: [],
+      inputPath: null,
+      intent: null,
+      contextMode: null,
+      artifacts: {
+        brief: false,
+        context: false,
+        manifest: false,
+        worklog: false,
+        verification: false,
+        handoff: false,
+        review: false,
+        plan: false,
+      },
+      missingArtifacts: [],
+      requiredArtifacts: [],
+      openKnowledgeProposals: [],
+      diagnostics,
+    }
+  }
+
+  const manifestPath = artifactPath(runPath, 'context.manifest.json')
+  const manifest: RunManifest = existsSync(manifestPath)
+    ? safeReadJson(manifestPath)
+    : {}
+
+  const artifacts = {
+    brief: artifactExists(runPath, 'brief.md'),
+    context: artifactExists(runPath, 'context.md'),
+    manifest: artifactExists(runPath, 'context.manifest.json'),
+    worklog: artifactExists(runPath, 'worklog.md'),
+    verification: artifactExists(runPath, 'verification.md'),
+    handoff: artifactExists(runPath, 'handoff.md'),
+    review: artifactExists(runPath, 'review.md'),
+    plan: artifactExists(runPath, 'plan.md'),
+  }
+
+  const workflowId = textOf(manifest.workflowId)
+  const roleIds = asStringArray(manifest.roleIds)
+  const nonTrivial = workflowId !== 'workflow.direct-run'
+  const requiredArtifacts = nonTrivial
+    ? ['brief.md', 'context.md', 'context.manifest.json', 'verification.md', 'handoff.md']
+    : ['context.manifest.json']
+  const missingArtifacts = requiredArtifacts.filter((artifact) => !artifactExists(runPath, artifact))
+
+  if (missingArtifacts.length > 0) {
+    diagnostics.push({
+      code: 'MISSING_RUN_ARTIFACT',
+      severity: nonTrivial ? 'error' : 'warning',
+      path: runRelativePath,
+      message: `Run is missing required artifacts: ${missingArtifacts.join(', ')}`,
+      details: { missingArtifacts },
+    })
+  }
+
+  const proposalRoot = path.join(runPath, 'knowledge-proposals')
+  const openKnowledgeProposals = listMarkdownFiles(proposalRoot).filter(isOpenKnowledgeProposal)
+  for (const proposalPath of openKnowledgeProposals) {
+    diagnostics.push({
+      code: 'RUN_KNOWLEDGE_PROPOSAL_OPEN',
+      severity: 'warning',
+      path: toPosixPath(path.relative(projectRoot, proposalPath)),
+      message: 'Knowledge proposal is still open; promote, reject, or archive it before closing the run.',
+    })
+  }
+
+  if (nonTrivial && workflowRequiresReview(projectRoot, workflowId) && !artifacts.review) {
+    diagnostics.push({
+      code: 'RUN_REVIEW_REQUIRED',
+      severity: 'warning',
+      path: toPosixPath(path.relative(projectRoot, artifactPath(runPath, 'review.md'))),
+      message: 'This run requires review evidence, but review.md is missing.',
+    })
+  }
+
+  return {
+    runId: options.runId,
+    runPath,
+    completed: !existsSync(activePath) && existsSync(completedPath),
+    workflowId,
+    roleIds,
+    inputPath: textOf(manifest.inputPath),
+    intent: typeof manifest.intent === 'string' ? manifest.intent : null,
+    contextMode: textOf(manifest.contextMode),
+    artifacts,
+    missingArtifacts,
+    requiredArtifacts,
+    openKnowledgeProposals: openKnowledgeProposals.map((p) =>
+      toPosixPath(path.relative(projectRoot, p))
+    ),
+    diagnostics,
+  }
+}
+
+function safeReadJson(filePath: string): RunManifest {
+  try {
+    return readJsonFile(filePath) as RunManifest
+  } catch {
+    return {}
   }
 }
 

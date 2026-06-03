@@ -16,6 +16,12 @@ import {
   type KnowledgePromotionResult,
 } from './core/knowledge'
 import {
+  buildRunInitCommand,
+  listAtelierRegistryEntries,
+  recoveryLinesForDiagnostic,
+  type AtelierRegistryEntry,
+} from './core/llm-protocol'
+import {
   renameId,
   type IdRenameChange,
   type IdRenameResult,
@@ -40,25 +46,40 @@ function usage() {
     'Usage:',
     '  atelier doctor [--json] [--fix] [--project-root <path>]',
     '  atelier index [--check] [--project-root <path>]',
-    '  atelier context plan --workflow <id> --role <id> [--role <id>] --path <path> --intent <text> [--mode compact|full|linked] [--required-only] [--json]',
-    '  atelier context render --workflow <id> --role <id> [--role <id>] --path <path> --intent <text> [--mode compact|full|linked] [--id <run-id>] [--json]',
+    '  atelier workflow list [--json]',
+    '  atelier role list [--json]',
+    '  atelier context plan --workflow <id> [--role <id>] [--role <id>] [--path <path>] --intent <text> [--mode compact|full|linked] [--required-only] [--semantic] [--semantic-max-results <n>] [--json]',
+    '  atelier context render --workflow <id> [--role <id>] [--role <id>] [--path <path>] --intent <text> [--mode compact|full|linked] [--id <run-id>] [--json]',
     '  atelier context expand RUN-ID DOC-ID-OR-PATH [--json]',
-    '  atelier run init --workflow <id> --role <id> [--role <id>] --path <path> --intent <text> [--mode compact|full|linked] [--id <run-id>] [--json]',
+    '  atelier run init --workflow <id> [--role <id>] [--role <id>] [--path <path>] --intent <text> [--mode compact|full|linked] [--id <run-id>] [--json]',
+    '  atelier run status RUN-ID [--json]',
     '  atelier run close RUN-ID [--json]',
+    '  atelier repo owner --path <path> [--json]',
+    '  atelier repo map [--json]',
     '  atelier knowledge propose --from-run RUN-ID --kind <type> --title <title> [--tag <tag>] [--evidence <text>] [--why-recur <text>] [--why-not-covered <text>] [--json]',
     '  atelier knowledge promote PROPOSAL_PATH [--json]',
     '  atelier knowledge reject PROPOSAL_PATH [--reason <text>] [--json]',
     '  atelier id rename OLD_ID NEW_ID [--write] [--json]',
     '  atelier generate [--write] [--json]',
+    '  atelier mcp [--allow-mutations] [--project-root <path>]',
+    '  atelier gui [--port <port>] [--host <host>] [--allow-mutations] [--project-root <path>]',
     '',
     'Commands:',
     '  doctor   Inspect harness Markdown for schema, link, ID, and stale path issues.',
     '  index    Compile generated harness indexes.',
+    '  workflow List callable workflow ids for deterministic agent selection.',
+    '  role     List role ids for deterministic agent selection.',
     '  context  Plan or render role-routed context without creating a run.',
-    '  run      Materialize a context render into a run.',
+    '  run      Materialize, inspect, and close a run.',
+    '  repo     Query repository facts (path ownership).',
     '  knowledge Create, promote, or reject knowledge proposals from run evidence.',
     '  id       Rename symbolic ids across the harness.',
     '  generate Refresh generated skills and root adapters.',
+    '  mcp      Start a stdio Model Context Protocol server. Mutations require --allow-mutations or a confirm flag from the client.',
+    '  gui      Start the local HTTP GUI. Binds to 127.0.0.1 by default. Mutations require --allow-mutations or a confirm flag from the UI.',
+    '',
+    'LLM entrypoint:',
+    `  ${buildRunInitCommand()}`,
   ].join('\n')
 }
 
@@ -126,7 +147,22 @@ function readRepeatedOption(args: readonly string[], name: string) {
 function formatDiagnostic(diagnostic: Diagnostic) {
   const location = [diagnostic.path, diagnostic.line].filter(Boolean).join(':')
   const prefix = location ? `${location}: ` : ''
-  return `${prefix}${diagnostic.severity.toUpperCase()} ${diagnostic.code}: ${diagnostic.message}`
+  return [
+    `${prefix}${diagnostic.severity.toUpperCase()} ${diagnostic.code}: ${diagnostic.message}`,
+    ...recoveryLinesForDiagnostic(diagnostic),
+  ].join('\n')
+}
+
+function printRegistryList(label: string, entries: readonly AtelierRegistryEntry[]) {
+  console.log(`Atelier ${label} List`)
+  if (entries.length === 0) {
+    console.log('- None')
+    return
+  }
+  for (const entry of entries) {
+    const summary = entry.summary ? ` - ${entry.summary}` : ''
+    console.log(`- ${entry.id} (${entry.path})${summary}`)
+  }
 }
 
 function printHumanReport(report: DoctorReport, fix: boolean) {
@@ -209,9 +245,24 @@ function printContextPlan(plan: ContextPlan) {
   console.log('\nDiagnostics')
   if (plan.diagnostics.length === 0) console.log('- None')
   for (const diagnostic of plan.diagnostics) {
-    console.log(
-      `- ${diagnostic.severity.toUpperCase()} ${diagnostic.code}: ${diagnostic.message}`
-    )
+    console.log(`- ${formatDiagnostic(diagnostic)}`)
+  }
+
+  console.log('\nSemantic Recall (optional)')
+  console.log(`Enabled: ${plan.semantic.enabled}`)
+  if (!plan.semantic.enabled) {
+    console.log('Pass --semantic to enable.')
+  } else {
+    if (plan.semantic.hits.length === 0) console.log('- No semantic hits.')
+    for (const hit of plan.semantic.hits) {
+      console.log(
+        `- ${hit.path} (score=${hit.score}, source=${hit.source}, matched=${hit.matchedTerms.join(',') || '∅'})`
+      )
+      console.log(`    ${hit.reason}`)
+    }
+    if (plan.semantic.unknownTerms.length > 0) {
+      console.log(`Unknown terms: ${plan.semantic.unknownTerms.join(', ')}`)
+    }
   }
 
   console.log('\nNext Render Command')
@@ -363,7 +414,16 @@ function hasErrorDiagnostic(diagnostics: readonly Diagnostic[]) {
 export async function runCli(argv: readonly string[]) {
   const [command = 'help', subcommand, ...restRaw] = argv
 
-  if (command === 'help' || command === '--help' || command === '-h') {
+  if (
+    command === 'help' ||
+    command === '--help' ||
+    command === '-h' ||
+    subcommand === 'help' ||
+    subcommand === '--help' ||
+    subcommand === '-h' ||
+    restRaw.includes('--help') ||
+    restRaw.includes('-h')
+  ) {
     console.log(usage())
     return 0
   }
@@ -424,19 +484,54 @@ export async function runCli(argv: readonly string[]) {
     return result.ok ? 0 : 1
   }
 
+  if (command === 'workflow' && subcommand === 'list') {
+    const base = parseBase(restRaw)
+    const entries = listAtelierRegistryEntries(base.projectRoot, 'workflow')
+
+    if (base.json) {
+      console.log(JSON.stringify({ workflows: entries }, null, 2))
+    } else {
+      printRegistryList('Workflow', entries)
+    }
+
+    return 0
+  }
+
+  if (command === 'role' && subcommand === 'list') {
+    const base = parseBase(restRaw)
+    const entries = listAtelierRegistryEntries(base.projectRoot, 'role')
+
+    if (base.json) {
+      console.log(JSON.stringify({ roles: entries }, null, 2))
+    } else {
+      printRegistryList('Role', entries)
+    }
+
+    return 0
+  }
+
   if (command === 'context' && subcommand === 'plan') {
     const base = parseBase(restRaw)
     const roles = readRepeatedOption(base.remaining, '--role')
-    if (roles.length === 0)
-      throw new Error('--role requires at least one value')
+    const semanticMaxResultsRaw = readOptionalOption(base.remaining, '--semantic-max-results')
+    const semanticMaxResults = semanticMaxResultsRaw === undefined ? undefined : Number(semanticMaxResultsRaw)
+    if (
+      semanticMaxResultsRaw !== undefined &&
+      (!Number.isFinite(semanticMaxResults) || (semanticMaxResults as number) < 1)
+    ) {
+      throw new Error('--semantic-max-results must be a positive integer')
+    }
+    const semantic = base.remaining.includes('--semantic')
     const plan = buildContextPlan({
       projectRoot: base.projectRoot,
       workflowId: readRequiredOption(base.remaining, '--workflow'),
       roleIds: roles,
-      inputPath: readRequiredOption(base.remaining, '--path'),
+      inputPath: readOptionalOption(base.remaining, '--path') ?? '.',
       intent: readRequiredOption(base.remaining, '--intent'),
       requiredOnly: base.remaining.includes('--required-only'),
       mode: normalizeContextMode(readOptionalOption(base.remaining, '--mode')),
+      semantic,
+      semanticMaxResults: semanticMaxResults as number | undefined,
     })
 
     if (base.json) {
@@ -451,13 +546,11 @@ export async function runCli(argv: readonly string[]) {
   if (command === 'context' && subcommand === 'render') {
     const base = parseBase(restRaw)
     const roles = readRepeatedOption(base.remaining, '--role')
-    if (roles.length === 0)
-      throw new Error('--role requires at least one value')
     const rendered = renderContextForOptions({
       projectRoot: base.projectRoot,
       workflowId: readRequiredOption(base.remaining, '--workflow'),
       roleIds: roles,
-      inputPath: readRequiredOption(base.remaining, '--path'),
+      inputPath: readOptionalOption(base.remaining, '--path') ?? '.',
       intent: readRequiredOption(base.remaining, '--intent'),
       requiredOnly: base.remaining.includes('--required-only'),
       mode: normalizeContextMode(readOptionalOption(base.remaining, '--mode')),
@@ -500,13 +593,11 @@ export async function runCli(argv: readonly string[]) {
   if (command === 'run' && subcommand === 'init') {
     const base = parseBase(restRaw)
     const roles = readRepeatedOption(base.remaining, '--role')
-    if (roles.length === 0)
-      throw new Error('--role requires at least one value')
     const result = initRun({
       projectRoot: base.projectRoot,
       workflowId: readRequiredOption(base.remaining, '--workflow'),
       roleIds: roles,
-      inputPath: readRequiredOption(base.remaining, '--path'),
+      inputPath: readOptionalOption(base.remaining, '--path') ?? '.',
       intent: readRequiredOption(base.remaining, '--intent'),
       mode: normalizeContextMode(readOptionalOption(base.remaining, '--mode')),
       runId: readOptionalOption(base.remaining, '--id'),
@@ -522,6 +613,8 @@ export async function runCli(argv: readonly string[]) {
             contextPath: result.contextPath,
             manifestPath: result.manifestPath,
             diagnostics: result.plan.diagnostics,
+            policy: result.policy,
+            nextActions: result.nextActions,
           },
           null,
           2
@@ -537,9 +630,60 @@ export async function runCli(argv: readonly string[]) {
       console.log(
         `Manifest: ${path.relative(base.projectRoot, result.manifestPath)}`
       )
+      console.log('\nPolicy')
+      console.log(`Edit allowed: ${result.policy.editAllowed ? 'yes' : 'no'}`)
+      console.log(`Purpose: ${result.policy.purpose}`)
+      console.log('\nNext actions:')
+      for (const [index, action] of result.nextActions.entries()) {
+        const value =
+          action.kind === 'read_file'
+            ? `Read context: cat ${action.path}`
+            : action.command
+        console.log(`  ${index + 1}. ${value}`)
+      }
     }
 
     return 0
+  }
+
+  if (command === 'run' && subcommand === 'status') {
+    const base = parseBase(restRaw)
+    const runId = base.remaining[0]
+    if (!runId) throw new Error('run status requires RUN-ID')
+    if (base.remaining.length > 1)
+      throw new Error(`Unknown argument: ${base.remaining[1]}`)
+
+    const { runStatus } = await import('./core/runs')
+    const result = runStatus({ projectRoot: base.projectRoot, runId })
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      console.log('Atelier Run Status')
+      console.log(`Run: ${result.runId}`)
+      console.log(`Completed: ${result.completed ? 'yes' : 'no'}`)
+      console.log(`Workflow: ${result.workflowId ?? '(unknown)'}`)
+      console.log(`Roles: ${result.roleIds.join(', ') || '(none)'}`)
+      console.log(`Input path: ${result.inputPath ?? '(unknown)'}`)
+      console.log(`Context mode: ${result.contextMode ?? '(unknown)'}`)
+      console.log(
+        `Artifacts: brief=${result.artifacts.brief ? 'y' : 'n'} context=${result.artifacts.context ? 'y' : 'n'} manifest=${result.artifacts.manifest ? 'y' : 'n'} worklog=${result.artifacts.worklog ? 'y' : 'n'} verification=${result.artifacts.verification ? 'y' : 'n'} handoff=${result.artifacts.handoff ? 'y' : 'n'} review=${result.artifacts.review ? 'y' : 'n'} plan=${result.artifacts.plan ? 'y' : 'n'}`
+      )
+      if (result.missingArtifacts.length > 0) {
+        console.log(`Missing: ${result.missingArtifacts.join(', ')}`)
+      }
+      if (result.openKnowledgeProposals.length > 0) {
+        console.log(`Open proposals: ${result.openKnowledgeProposals.join(', ')}`)
+      }
+      if (result.diagnostics.length > 0) {
+        console.log('\nDiagnostics')
+        for (const diagnostic of result.diagnostics) {
+          console.log(`- ${formatDiagnostic(diagnostic)}`)
+        }
+      }
+    }
+
+    return result.diagnostics.some((d) => d.severity === 'error') ? 1 : 0
   }
 
   if (command === 'run' && subcommand === 'close') {
@@ -561,6 +705,51 @@ export async function runCli(argv: readonly string[]) {
     }
 
     return result.ok ? 0 : 1
+  }
+
+  if (command === 'repo' && subcommand === 'owner') {
+    const base = parseBase(restRaw)
+    const target = readRequiredOption(base.remaining, '--path')
+    const { repoOwner } = await import('./core/owner')
+    const result = repoOwner(target, base.projectRoot)
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      console.log('Atelier Repo Owner')
+      console.log(`Path: ${result.path}`)
+      console.log(`Project: ${result.project ?? '(none)'}`)
+      console.log(`Owner role: ${result.ownerRole ?? '(none)'}`)
+      console.log(`Source: ${result.source}`)
+      if (result.notes.length > 0) {
+        console.log('\nNotes')
+        for (const note of result.notes) console.log(`- ${note}`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'repo' && subcommand === 'map') {
+    const base = parseBase(restRaw)
+    const { compileRepoMap, compilePathOwnership } = await import('./core/repo-map')
+    const map = compileRepoMap(base.projectRoot)
+    const ownership = compilePathOwnership(base.projectRoot, map)
+    if (base.json) {
+      console.log(JSON.stringify({ repoMap: map, pathOwnership: ownership }, null, 2))
+    } else {
+      console.log('Atelier Repo Map')
+      console.log(`Workspace: packageManager=${map.workspace.packageManager ?? '?'} taskRunner=${map.workspace.taskRunner ?? '?'}`)
+      console.log(`Projects: ${map.projects.length}`)
+      for (const project of map.projects) {
+        console.log(
+          `  - ${project.relativeRoot} (${project.name}, ${project.type}, ${project.files} files, ${project.languages.join(',') || 'no-detected-language'})`
+        )
+      }
+      console.log(`Files: ${map.files.length}`)
+      console.log(`Path ownership entries: ${ownership.entries.length}`)
+    }
+    return 0
   }
 
   if (command === 'knowledge' && subcommand === 'propose') {
@@ -685,6 +874,69 @@ export async function runCli(argv: readonly string[]) {
     }
 
     return result.ok ? 0 : 1
+  }
+
+  if (command === 'mcp') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const allowMutations = base.remaining.includes('--allow-mutations')
+    const unknown = base.remaining.filter((arg) => arg !== '--allow-mutations')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    process.stderr.write(
+      `[atelier] starting MCP server (projectRoot=${base.projectRoot}, allowMutations=${allowMutations})\n`
+    )
+    const { runMcpServer } = await import('./core/mcp')
+    await runMcpServer({ projectRoot: base.projectRoot, allowMutations })
+    return 0
+  }
+
+  if (command === 'gui') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const allowMutations = base.remaining.includes('--allow-mutations')
+    const portArgIndex = base.remaining.indexOf('--port')
+    const portValue = portArgIndex >= 0 ? base.remaining[portArgIndex + 1] : undefined
+    const hostArgIndex = base.remaining.indexOf('--host')
+    const hostValue = hostArgIndex >= 0 ? base.remaining[hostArgIndex + 1] : undefined
+    const unknown = base.remaining.filter(
+      (arg, index) =>
+        arg !== '--allow-mutations' &&
+        arg !== '--port' &&
+        arg !== '--host' &&
+        !(portArgIndex >= 0 && index === portArgIndex + 1) &&
+        !(hostArgIndex >= 0 && index === hostArgIndex + 1)
+    )
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    const port = portValue ? Number.parseInt(portValue, 10) : 4173
+    if (!Number.isFinite(port)) throw new Error(`Invalid port: ${portValue}`)
+    const host = hostValue ?? '127.0.0.1'
+    const projectRoot = base.projectRoot
+
+    const { startGuiServer } = await import('./core/gui-server')
+    const server = startGuiServer({
+      projectRoot,
+      allowMutations,
+      host,
+      port,
+    })
+    process.stderr.write(
+      `[atelier] GUI server listening at http://${host}:${server.port} (projectRoot=${projectRoot}, allowMutations=${allowMutations})\n`
+    )
+    const shutdown = () => {
+      server.stop()
+      process.exit(0)
+    }
+    process.on('SIGINT', shutdown)
+    process.on('SIGTERM', shutdown)
+    await new Promise(() => {})
   }
 
   console.log(usage())

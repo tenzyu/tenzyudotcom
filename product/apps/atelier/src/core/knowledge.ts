@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { loadHarnessDocuments, sha256Text, toPosixPath } from './docs'
 import { parseFrontmatter } from './frontmatter'
@@ -48,6 +48,16 @@ export type KnowledgeRejectResult = {
   archivedPath: string
 }
 
+export type KnowledgeProposalSummary = {
+  path: string
+  runId: string | null
+  status: 'draft' | 'archived' | 'promoted' | 'rejected' | 'unknown'
+  knowledgeType: string | null
+  title: string | null
+  id: string | null
+  proposedAt: string | null
+}
+
 type ProposalData = {
   sourceRun: string
   knowledgeType: string
@@ -79,6 +89,17 @@ function yamlList(values: readonly string[]) {
 
 function textOf(value: unknown) {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value !== 'object' ||
+    Array.isArray(value)
+  )
+    return {}
+  return value as Record<string, unknown>
 }
 
 function runPathFor(projectRoot: string, runId: string) {
@@ -199,6 +220,51 @@ function duplicateCandidates(documents: HarnessDocument[], proposal: ProposalDat
       return normalize(title) === proposalTitle || (knowledgeType === proposal.knowledgeType && tagOverlap)
     })
     .map((document) => document.relativePath)
+}
+
+export function duplicateCandidatesWithSemantic(options: {
+  documents: HarnessDocument[]
+  proposal: ProposalData
+  projectRoot: string
+  enabled: boolean
+}): { paths: string[]; semanticHits: Array<{ id: string; path: string; score: number }> } {
+  const paths = duplicateCandidates(options.documents, options.proposal)
+  if (!options.enabled) return { paths, semanticHits: [] }
+  const proposalText = [
+    options.proposal.title,
+    options.proposal.evidence ?? '',
+    options.proposal.whyRecur ?? '',
+    options.proposal.whyNotCovered ?? '',
+    options.proposal.tags.join(' '),
+  ]
+    .join(' ')
+    .toLowerCase()
+  const tokens = new Set(
+    proposalText
+      .replace(/[^a-z0-9_\-\s/.]/g, ' ')
+      .split(/\s+/)
+      .map((token) => token.replace(/^[/.-]+|[/.-]+$/g, ''))
+      .filter((token) => token.length >= 4),
+  )
+  if (tokens.size === 0) return { paths, semanticHits: [] }
+
+  const candidates: Array<{ id: string; path: string; score: number }> = []
+  for (const document of options.documents) {
+    if (document.frontmatter?.kind !== 'knowledge') continue
+    const id = textOf(document.frontmatter?.id)
+    if (!id) continue
+    const body = document.body
+    if (!body) continue
+    let score = 0
+    for (const token of tokens) {
+      if (body.toLowerCase().includes(token)) score += 1
+    }
+    if (score >= 3) {
+      candidates.push({ id, path: document.relativePath, score })
+    }
+  }
+  candidates.sort((left, right) => right.score - left.score)
+  return { paths, semanticHits: candidates.slice(0, 5) }
 }
 
 function destinationFor(projectRoot: string, knowledgeType: string, title: string) {
@@ -463,5 +529,145 @@ export function rejectKnowledgeProposal(options: KnowledgeRejectOptions): Knowle
   return {
     proposalPath,
     archivedPath,
+  }
+}
+
+export type AffordanceCheckResult = {
+  id: string | null
+  path: string
+  declared: string[]
+  suggested: string[]
+  reasons: Array<{ affordance: string; reason: string }>
+}
+
+const AFFORDANCE_PATTERNS: Array<{
+  affordance: string
+  signals: string[]
+  reason: string
+}> = [
+  { affordance: 'migration-candidate', signals: ['upgrade', 'migration', 'migrate', 'deprecat'], reason: 'Body mentions migration, upgrade, or deprecation' },
+  { affordance: 'check-candidate', signals: ['check', 'verify', 'validate', 'test', 'lint'], reason: 'Body mentions verification or checking patterns' },
+  { affordance: 'context', signals: ['context', 'knowledge', 'reference'], reason: 'Body contains contextual knowledge or references' },
+  { affordance: 'skill-candidate', signals: ['skill', 'agent', 'workflow'], reason: 'Body describes agent or workflow behavior' },
+  { affordance: 'adr-candidate', signals: ['decision', 'rationale', 'trade-off', 'we chose'], reason: 'Body contains decision rationale or trade-off analysis' },
+  { affordance: 'implementation-reference', signals: ['```'], reason: 'Body contains code blocks suggesting implementation reference' },
+  { affordance: 'design-guideline', signals: ['design', 'pattern', 'composition', 'architecture'], reason: 'Body describes design patterns or architecture' },
+]
+
+export function suggestAffordances(document: HarnessDocument): {
+  suggested: string[]
+  reasons: Array<{ affordance: string; reason: string }>
+} {
+  const frontmatter = document.frontmatter ?? {}
+  const body = document.body ?? ''
+  const bodyLower = body.toLowerCase()
+  const declared = new Set(asStringArray(recordOf(frontmatter.affordances).declared))
+  const suggested: string[] = []
+  const reasons: Array<{ affordance: string; reason: string }> = []
+
+  for (const pattern of AFFORDANCE_PATTERNS) {
+    if (declared.has(pattern.affordance)) continue
+    const matched = pattern.signals.some((signal) => bodyLower.includes(signal))
+    if (matched) {
+      suggested.push(pattern.affordance)
+      reasons.push({ affordance: pattern.affordance, reason: pattern.reason })
+    }
+  }
+
+  return { suggested, reasons }
+}
+
+export function checkAffordances(projectRoot: string, knowledgePath: string): AffordanceCheckResult {
+  const fullPath = path.isAbsolute(knowledgePath)
+    ? knowledgePath
+    : path.resolve(projectRoot, knowledgePath)
+  const documents = loadHarnessDocuments(projectRoot)
+  const document = documents.find((d) => d.absolutePath === fullPath || d.relativePath === knowledgePath)
+
+  if (!document) {
+    return {
+      id: null,
+      path: knowledgePath,
+      declared: [],
+      suggested: [],
+      reasons: [{ affordance: 'unknown', reason: 'Knowledge document not found' }],
+    }
+  }
+
+  const frontmatter = document.frontmatter ?? {}
+  const declared = asStringArray(recordOf(frontmatter.affordances).declared)
+  const { suggested, reasons } = suggestAffordances(document)
+
+  return {
+    id: textOf(frontmatter.id) || null,
+    path: document.relativePath,
+    declared,
+    suggested,
+    reasons,
+  }
+}
+
+export function listKnowledgeProposals(projectRootInput: string): KnowledgeProposalSummary[] {
+  const projectRoot = path.resolve(projectRootInput)
+  const runsRoot = path.join(projectRoot, 'harness/runs')
+  if (!existsSync(runsRoot)) return []
+  const summaries: KnowledgeProposalSummary[] = []
+  const visits = [path.join(runsRoot, 'active'), path.join(runsRoot, 'completed')]
+
+  for (const root of visits) {
+    if (!existsSync(root)) continue
+    for (const runEntry of readdirSync(root, { withFileTypes: true })) {
+      if (!runEntry.isDirectory()) continue
+      const runId = runEntry.name
+      const proposalsRoot = path.join(root, runId, 'knowledge-proposals')
+      if (!existsSync(proposalsRoot)) continue
+      collectProposalSummaries(projectRoot, proposalsRoot, runId, summaries)
+    }
+  }
+
+  const crossRunRoot = path.join(projectRoot, '.harness/proposals/knowledge')
+  if (existsSync(crossRunRoot)) {
+    collectProposalSummaries(projectRoot, crossRunRoot, null, summaries)
+  }
+
+  return summaries.sort((left, right) => left.path.localeCompare(right.path))
+}
+
+function collectProposalSummaries(
+  projectRoot: string,
+  dir: string,
+  runId: string | null,
+  summaries: KnowledgeProposalSummary[]
+) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const target = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      collectProposalSummaries(projectRoot, target, runId, summaries)
+      continue
+    }
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+    const summary = readProposalSummary(projectRoot, target, runId)
+    summaries.push(summary)
+  }
+}
+
+function readProposalSummary(
+  projectRoot: string,
+  proposalPath: string,
+  runId: string | null
+): KnowledgeProposalSummary {
+  const raw = readFileSync(proposalPath, 'utf-8')
+  const parsed = parseFrontmatter(raw)
+  const frontmatter = parsed.frontmatter ?? {}
+  const status = textOf(frontmatter.status) ?? 'unknown'
+  const knowledgeType = textOf(frontmatter.proposed_knowledge_type) ?? textOf(frontmatter.knowledge_type)
+  return {
+    path: toPosixPath(path.relative(projectRoot, proposalPath)),
+    runId: textOf(frontmatter.source_run) ?? runId,
+    status: status as KnowledgeProposalSummary['status'],
+    knowledgeType,
+    title: textOf(frontmatter.title),
+    id: textOf(frontmatter.id),
+    proposedAt: textOf(frontmatter.proposed_at),
   }
 }

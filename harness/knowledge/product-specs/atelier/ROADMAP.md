@@ -2,6 +2,7 @@
 schema: harness/v1
 kind: knowledge
 knowledge_type: product-spec
+pattern: simple
 id: knowledge.product-spec.atelier-roadmap
 title: Atelier Roadmap
 status: active
@@ -11,9 +12,17 @@ tags:
   - roadmap
   - harness
   - implementation-plan
+  - domain:atelier
+  - kind:roadmap
+  - domain:harness
+  - kind:plan
+  - kind:spec
+  - status:active
 freshness:
   source: authored
   update_policy: review_required
+affordances:
+  declared: [context, skill-candidate]
 ---
 
 # Atelier Roadmap
@@ -644,6 +653,8 @@ atelier.repo.owner
 - MCP run close enforces the same gates as CLI.
 - MCP failure messages are actionable.
 
+**Status (2026-06-02): shipped.** The MCP server lives at `product/apps/atelier/src/core/mcp.ts` and is launched via `atelier mcp` (stdio). It exposes 12 tools (`atelier_doctor`, `atelier_index`, `atelier_context_plan`, `atelier_run_init`, `atelier_run_status`, `atelier_run_close`, `atelier_knowledge_propose`, `atelier_knowledge_promote`, `atelier_knowledge_reject`, `atelier_id_rename`, `atelier_repo_owner`, `atelier_generate`). Every mutating tool requires `confirm: true` or the server being launched with `--allow-mutations`. Coverage: `src/__tests__/mcp.test.ts` (8 tests).
+
 ## M10: Atelier GUI
 
 ### Goal
@@ -672,6 +683,8 @@ Provide a local GUI for inspection, approval, and bulk maintenance.
 - GUI shows diffs before mutating source files.
 - GUI can approve or reject knowledge proposals.
 - GUI can plan and render context bundles.
+
+**Status (2026-06-02): shipped.** The GUI server lives at `product/apps/atelier/src/core/gui-server.ts` and is launched via `atelier gui` (Bun.serve on 127.0.0.1). Static assets live in `product/apps/atelier/src/gui/` (no build step). It serves 5 screens (Doctor, Role Bundles, Context Plan, Knowledge Inbox, ID Rename) and a JSON API at `/api/*`. Mutations follow the same `confirm: true` / `--allow-mutations` policy as MCP. Coverage: `src/__tests__/gui.test.ts` (11 tests).
 
 ## M11: Repo Map and Path Ownership Generation
 
@@ -710,6 +723,8 @@ atelier repo owner --path product/apps/web/src/app/page.tsx
 - Generated facts are not manually edited.
 - Human-facing `harness/knowledge/repo-map.md` remains short.
 
+**Status (2026-06-02): shipped.** `src/core/repo-map.ts` produces `RepoMap` (workspace markers, projects, files, ownership hints, warnings) and `PathOwnership` (sorted lookup of project roots → owning role). Both are written to `.harness/generated/repo-map.json` and `.harness/generated/path-ownership.json` by `atelier index` and consumed by `repoOwner` (`src/core/owner.ts`) for fast path resolution. Manual ownership from `harness/knowledge/repo-map.md` is parsed and merged as `harness-repo-map` hints. New CLI: `atelier repo map`. New Nx target: `bun nx run atelier:repo-map`. New GUI endpoints: `GET /api/repo-map`, `GET /api/path-ownership`. Coverage: `src/__tests__/repo-map.test.ts` (6 tests), plus 2 GUI tests and 1 MCP test for the new outputs.
+
 ## M12: Optional Semantic Expansion
 
 ### Goal
@@ -736,6 +751,8 @@ Add recall support without replacing deterministic routing.
 - Required context remains deterministic.
 - Semantic results are labeled optional.
 - Context plan remains reproducible with semantic expansion disabled.
+
+**Status (2026-06-02): shipped.** `src/core/semantic.ts` provides a deterministic TF-style recall (no embeddings, no external deps) with optional flag. Functions: `runSemanticExpansion`, `buildSemanticQuery`, `findDuplicateKnowledgeCandidates`. Wired into `buildContextPlan` as the `plan.semantic` field (`{ enabled, hits, unknownTerms }`) — never affects `required`. The `atelier_context_plan` MCP tool gained `semantic: bool` and `semanticMaxResults` arguments. `duplicateCandidatesWithSemantic` is exported from `core/knowledge.ts` for future promotion-time duplicate detection. Coverage: `src/__tests__/semantic.test.ts` (6 tests) plus 1 MCP test for the wired `semantic` flag.
 
 ## Suggested Implementation Order
 
