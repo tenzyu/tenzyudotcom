@@ -3,12 +3,28 @@
 import path from 'node:path'
 import {
   buildContextPlan,
+  buildGraphContextPlan,
   normalizeContextMode,
   type ContextPlan,
 } from './core/context'
 import { runDoctor } from './core/doctor'
 import { generateGeneratedFiles, type GenerateResult } from './core/generate'
+import {
+  buildGraph,
+  computeGraphStatus,
+  graphBlame,
+  graphImpact,
+  isGraphStale,
+  readGraph,
+  scanProject,
+  writeGraph,
+  type GraphSnapshot,
+} from './core/graph'
 import { compileIndexes, type IndexResult } from './core/indexer'
+import { checkPolicy, explainPolicy, simulatePolicy } from './core/policy'
+import { listControls, buildCoverageReport, findMissingControls } from './core/controls'
+import { createTask, assignTask, taskStatus, closeTask, createRole, editRole } from './core/tasks'
+import { reconcile, repairDryRun } from './core/reconciler'
 import {
   promoteKnowledgeProposal,
   proposeKnowledge,
@@ -46,6 +62,11 @@ function usage() {
     'Usage:',
     '  atelier doctor [--json] [--fix] [--project-root <path>]',
     '  atelier index [--check] [--project-root <path>]',
+    '  atelier scan [--json] [--write] [--project-root <path>]',
+    '  atelier graph [--json] [--project-root <path>]',
+    '  atelier status [--json] [--project-root <path>]',
+    '  atelier impact --path <path> [--json] [--project-root <path>]',
+    '  atelier blame ARTIFACT_ID [--json] [--project-root <path>]',
     '  atelier workflow list [--json]',
     '  atelier role list [--json]',
     '  atelier context plan --workflow <id> [--role <id>] [--role <id>] [--path <path>] --intent <text> [--mode compact|full|linked] [--required-only] [--semantic] [--semantic-max-results <n>] [--json]',
@@ -59,6 +80,21 @@ function usage() {
     '  atelier knowledge propose --from-run RUN-ID --kind <type> --title <title> [--tag <tag>] [--evidence <text>] [--why-recur <text>] [--why-not-covered <text>] [--json]',
     '  atelier knowledge promote PROPOSAL_PATH [--json]',
     '  atelier knowledge reject PROPOSAL_PATH [--reason <text>] [--json]',
+    '  atelier controls list [--json] [--project-root <path>]',
+    '  atelier controls coverage [--json] [--project-root <path>]',
+    '  atelier controls missing [--json] [--project-root <path>]',
+    '  atelier task create --title <text> --description <text> [--phase <phase>] [--scope <path>] [--role <id>] [--parent <id>] [--json]',
+    '  atelier task status TASK-ID [--json]',
+    '  atelier task assign TASK-ID [--role <id>] [--agent <name>] [--json]',
+    '  atelier task close TASK-ID [--outcome completed|cancelled] [--json]',
+    '  atelier task split TASK-ID [--json]',
+    '  atelier role create --id <id> --title <title> [--pinned <id>] [--json]',
+    '  atelier role edit ROLE-ID [--json]',
+    '  atelier policy check [--path <path>] [--command <cmd>] [--tool <name>] [--json] [--project-root <path>]',
+    '  atelier policy explain [--rule-id <id>] [--json] [--project-root <path>]',
+    '  atelier policy simulate <changes-json> [--json] [--project-root <path>]',
+    '  atelier reconcile [--json] [--project-root <path>]',
+    '  atelier repair --dry-run [--json] [--project-root <path>]',
     '  atelier id rename OLD_ID NEW_ID [--write] [--json]',
     '  atelier generate [--write] [--json]',
     '  atelier mcp [--allow-mutations] [--project-root <path>]',
@@ -67,12 +103,23 @@ function usage() {
     'Commands:',
     '  doctor   Inspect harness Markdown for schema, link, ID, and stale path issues.',
     '  index    Compile generated harness indexes.',
+    '  scan     Observe project artifacts and build the Artifact Graph.',
+    '  graph    Display the current Artifact Graph snapshot.',
+    '  status   Summarize graph health, stale artifacts, and orphaned controls.',
+    '  impact   Show artifacts and edges affected by a path change.',
+    '  blame    Trace incoming and outgoing edges for an artifact.',
     '  workflow List callable workflow ids for deterministic agent selection.',
     '  role     List role ids for deterministic agent selection.',
     '  context  Plan or render role-routed context without creating a run.',
     '  run      Materialize, inspect, and close a run.',
     '  repo     Query repository facts (path ownership).',
     '  knowledge Create, promote, or reject knowledge proposals from run evidence.',
+    '  controls Observe and query control mechanisms (checks, linters, hooks, etc.).',
+    '  policy   Check, explain, and simulate governance policy rules.',
+    '  task     Create, inspect, assign, and close task artifacts.',
+    '  role     Create and edit role harness documents.',
+    '  reconcile Reconcile the Artifact Graph against current filesystem state.',
+    '  repair    Preview what reconcile would change (dry-run).',
     '  id       Rename symbolic ids across the harness.',
     '  generate Refresh generated skills and root adapters.',
     '  mcp      Start a stdio Model Context Protocol server. Mutations require --allow-mutations or a confirm flag from the client.',
@@ -484,6 +531,497 @@ export async function runCli(argv: readonly string[]) {
     return result.ok ? 0 : 1
   }
 
+  if (command === 'scan') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const write = base.remaining.includes('--write')
+    const unknown = base.remaining.filter((arg) => arg !== '--write')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    const result = scanProject(base.projectRoot)
+
+    if (write) {
+      writeGraph(base.projectRoot, result.graph)
+    }
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      console.log('Atelier Scan')
+      console.log(`Artifacts observed: ${result.graph.artifacts.length}`)
+      console.log(`Edges extracted: ${result.graph.edges.length}`)
+      console.log(`Artifact kinds:`)
+      const counts: Record<string, number> = {}
+      for (const artifact of result.graph.artifacts) {
+        counts[artifact.kind] = (counts[artifact.kind] ?? 0) + 1
+      }
+      for (const [kind, count] of Object.entries(counts).sort()) {
+        console.log(`  ${kind}: ${count}`)
+      }
+      if (result.errors.length > 0) {
+        console.log('\nErrors:')
+        for (const error of result.errors) console.log(`  - ${error}`)
+      }
+      if (write) {
+        console.log(`\nGraph written to: harness/atelier/graph.json`)
+      }
+    }
+
+    return result.errors.length === 0 ? 0 : 1
+  }
+
+  if (command === 'graph') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const unknown = base.remaining.filter((arg) => arg !== '')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    const graph: GraphSnapshot = readGraph(base.projectRoot) ?? buildGraph(base.projectRoot)
+
+    if (base.json) {
+      console.log(JSON.stringify(graph, null, 2))
+    } else {
+      console.log('Atelier Graph')
+      console.log(`Version: ${graph.version}`)
+      console.log(`Generated: ${graph.generatedAt}`)
+      console.log(`Artifacts: ${graph.artifacts.length}`)
+      console.log(`Edges: ${graph.edges.length}`)
+    }
+
+    return 0
+  }
+
+  if (command === 'status') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const unknown = base.remaining.filter((arg) => arg !== '')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    const graph = readGraph(base.projectRoot) ?? buildGraph(base.projectRoot)
+    const stale = isGraphStale(base.projectRoot, graph)
+    const status = computeGraphStatus(graph)
+
+    if (base.json) {
+      console.log(JSON.stringify({ graph: status, stale }, null, 2))
+    } else {
+      console.log('Atelier Status')
+      console.log(`Artifacts: ${status.artifactCount}`)
+      console.log(`Edges: ${status.edgeCount}`)
+      console.log(`Stale: ${status.staleArtifacts.length}`)
+      console.log(`Orphaned: ${status.orphanedArtifacts.length}`)
+      console.log(`Stale graph: ${stale ? 'yes (re-run atelier scan --write)' : 'no'}`)
+      if (status.staleArtifacts.length > 0) {
+        console.log('\nStale Artifacts:')
+        for (const artifact of status.staleArtifacts.slice(0, 20)) {
+          console.log(`  - ${artifact.id} (${artifact.path})`)
+        }
+        if (status.staleArtifacts.length > 20) {
+          console.log(`  ... ${status.staleArtifacts.length - 20} more`)
+        }
+      }
+      if (status.orphanedArtifacts.length > 0) {
+        console.log('\nOrphaned Artifacts:')
+        for (const artifact of status.orphanedArtifacts.slice(0, 20)) {
+          console.log(`  - ${artifact.id} (${artifact.path})`)
+        }
+        if (status.orphanedArtifacts.length > 20) {
+          console.log(`  ... ${status.orphanedArtifacts.length - 20} more`)
+        }
+      }
+    }
+
+    return stale ? 2 : 0
+  }
+
+  if (command === 'impact') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const target = readRequiredOption(base.remaining, '--path')
+    const graph = readGraph(base.projectRoot) ?? buildGraph(base.projectRoot)
+    const impact = graphImpact(graph, target)
+
+    if (base.json) {
+      console.log(JSON.stringify(impact, null, 2))
+    } else {
+      console.log('Atelier Impact')
+      console.log(`Target: ${target}`)
+      console.log(`Affected artifacts: ${impact.artifacts.length}`)
+      console.log(`Related edges: ${impact.edges.length}`)
+      for (const artifact of impact.artifacts) {
+        console.log(`  - ${artifact.id} (${artifact.kind}, ${artifact.path})`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'blame') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const artifactId = base.remaining[0]
+    if (!artifactId) throw new Error('blame requires ARTIFACT_ID')
+    if (base.remaining.length > 1) throw new Error(`Unknown argument: ${base.remaining[1]}`)
+
+    const graph = readGraph(base.projectRoot) ?? buildGraph(base.projectRoot)
+    const blame = graphBlame(graph, artifactId)
+
+    if (base.json) {
+      console.log(JSON.stringify(blame, null, 2))
+    } else {
+      console.log('Atelier Blame')
+      if (blame.artifact) {
+        console.log(`Artifact: ${blame.artifact.id} (${blame.artifact.kind})`)
+        console.log(`Path: ${blame.artifact.path}`)
+      } else {
+        console.log(`Artifact not found: ${artifactId}`)
+      }
+      console.log(`\nIncoming edges (${blame.incomingEdges.length}):`)
+      for (const edge of blame.incomingEdges) {
+        console.log(`  ${edge.from} --[${edge.kind}]--> ${edge.to}`)
+      }
+      console.log(`\nOutgoing edges (${blame.outgoingEdges.length}):`)
+      for (const edge of blame.outgoingEdges) {
+        console.log(`  ${edge.from} --[${edge.kind}]--> ${edge.to}`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'policy' && subcommand === 'check') {
+    const base = parseBase(restRaw)
+    const pathArg = readOptionalOption(base.remaining, '--path')
+    const commandArg = readOptionalOption(base.remaining, '--command')
+    const toolArg = readOptionalOption(base.remaining, '--tool')
+    const results = checkPolicy({ projectRoot: base.projectRoot, path: pathArg, command: commandArg, tool: toolArg })
+
+    if (base.json) {
+      console.log(JSON.stringify(results, null, 2))
+    } else {
+      console.log('Atelier Policy Check')
+      for (const result of results) {
+        const icon = result.allowed ? (result.effectiveMode === 'allow' ? '✓' : result.effectiveMode === 'advisory' ? '⚠' : '✓') : '✗'
+        console.log(`  ${icon} ${result.effectiveMode.toUpperCase()}: allowed=${result.allowed}`)
+        for (const d of result.decisions.filter((dd) => dd.matched)) {
+          console.log(`      rule: ${d.ruleId} (${d.mode}) — ${d.reason}`)
+        }
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'policy' && subcommand === 'explain') {
+    const base = parseBase(restRaw)
+    const ruleId = readOptionalOption(base.remaining, '--rule-id')
+    const result = explainPolicy(base.projectRoot, ruleId)
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      console.log('Atelier Policy Explain')
+      console.log(`Path rules: ${result.config.pathRules.length}`)
+      console.log(`Command rules: ${result.config.commandRules.length}`)
+      console.log(`Tool rules: ${result.config.toolRules.length}`)
+      console.log(`Approval policies: ${result.config.approvalPolicies.length}`)
+      console.log('\nDecisions:')
+      for (const d of result.decisions) {
+        const matched = d.matched ? '✓' : '✗'
+        console.log(`  ${matched} [${d.ruleKind}] ${d.ruleId}: ${d.mode} — ${d.reason}`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'policy' && subcommand === 'simulate') {
+    const base = parseBase(restRaw)
+    const changesJson = base.remaining.find((arg) => arg.startsWith('{'))
+    if (!changesJson) throw new Error('simulate requires a JSON argument with policy changes')
+    const changes = JSON.parse(changesJson)
+    const results = simulatePolicy(base.projectRoot, changes)
+
+    if (base.json) {
+      console.log(JSON.stringify(results, null, 2))
+    } else {
+      console.log('Atelier Policy Simulate')
+      for (const result of results) {
+        const icon = result.allowed ? '✓' : '✗'
+        console.log(`  ${icon} ${result.effectiveMode.toUpperCase()}`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'controls' && subcommand === 'list') {
+    const base = parseBase(restRaw)
+    const controls = listControls(base.projectRoot)
+
+    if (base.json) {
+      console.log(JSON.stringify(controls, null, 2))
+    } else {
+      console.log('Atelier Controls List')
+      console.log(`Total: ${controls.length}`)
+      const byType: Record<string, number> = {}
+      for (const c of controls) {
+        byType[c.type] = (byType[c.type] ?? 0) + 1
+      }
+      for (const [type, count] of Object.entries(byType).sort()) {
+        console.log(`  ${type}: ${count}`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'controls' && subcommand === 'coverage') {
+    const base = parseBase(restRaw)
+    const report = buildCoverageReport(base.projectRoot)
+
+    if (base.json) {
+      console.log(JSON.stringify(report, null, 2))
+    } else {
+      console.log('Atelier Controls Coverage')
+      console.log(`Knowledge: ${report.coveredKnowledge}/${report.totalKnowledge} covered`)
+      console.log(`Uncovered: ${report.uncoveredKnowledge}`)
+      console.log(`Controls: ${report.totalControls}`)
+      console.log(`Orphaned: ${report.orphanedControls.length}`)
+      console.log('\nType counts:')
+      for (const [type, count] of Object.entries(report.typeCounts).sort()) {
+        console.log(`  ${type}: ${count}`)
+      }
+      if (report.entries.length <= 5) {
+        for (const entry of report.entries) {
+          console.log(`\n${entry.knowledgeId}:`)
+          console.log(`  score: ${(entry.coverageScore * 100).toFixed(0)}%`)
+          console.log(`  controls: ${entry.controls.length}`)
+          console.log(`  missing: ${entry.missingTypes.join(', ') || 'none'}`)
+        }
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'controls' && subcommand === 'missing') {
+    const base = parseBase(restRaw)
+    const missing = findMissingControls(base.projectRoot)
+
+    if (base.json) {
+      console.log(JSON.stringify(missing, null, 2))
+    } else {
+      console.log('Atelier Controls Missing')
+      console.log(`Knowledge items with missing controls: ${missing.length}`)
+      for (const entry of missing.slice(0, 20)) {
+        console.log(`  ${entry.knowledgeId}: missing ${entry.missingTypes.join(', ')}`)
+      }
+      if (missing.length > 20) {
+        console.log(`  ... ${missing.length - 20} more`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'reconcile') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const unknown = base.remaining.filter((arg) => arg !== '')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+
+    const result = reconcile({ projectRoot: base.projectRoot })
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      console.log('Atelier Reconcile')
+      console.log(`Findings: ${result.findings.length}`)
+      for (const finding of result.findings) {
+        console.log(`  [${finding.riskAction}] ${finding.kind}: ${finding.message}`)
+      }
+      console.log('\nRisk action counts:')
+      for (const [action, count] of Object.entries(result.riskActionCounts)) {
+        if (count > 0) console.log(`  ${action}: ${count}`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'repair') {
+    const base = parseBase(
+      [subcommand, ...restRaw].filter(
+        (value): value is string => value !== undefined
+      )
+    )
+    const dryRun = base.remaining.includes('--dry-run')
+    const unknown = base.remaining.filter((arg) => arg !== '--dry-run')
+    if (unknown.length > 0) throw new Error(`Unknown argument: ${unknown[0]}`)
+    if (!dryRun) throw new Error('repair requires --dry-run (safe mode)')
+
+    const result = repairDryRun({ projectRoot: base.projectRoot })
+
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      console.log('Atelier Repair (Dry Run)')
+      console.log(`Would change: ${result.wouldChange ? 'yes' : 'no'}`)
+      console.log(`Findings: ${result.findings.length}`)
+      for (const change of result.changes) {
+        console.log(`  ${change}`)
+      }
+    }
+
+    return 0
+  }
+
+  if (command === 'task' && subcommand === 'create') {
+    const base = parseBase(restRaw)
+    const title = readRequiredOption(base.remaining, '--title')
+    const description = readRequiredOption(base.remaining, '--description')
+    const phase = readOptionalOption(base.remaining, '--phase') ?? 'unspecified'
+    const scope = readOptionalOption(base.remaining, '--scope') ?? '.'
+    const roles = readRepeatedOption(base.remaining, '--role')
+    const parent = readOptionalOption(base.remaining, '--parent')
+
+    const task = createTask({ projectRoot: base.projectRoot, title, description, phase, scope, assignedRoles: roles, parentTask: parent })
+    if (base.json) {
+      console.log(JSON.stringify(task, null, 2))
+    } else {
+      console.log('Atelier Task Create')
+      console.log(`ID: ${task.id}`)
+      console.log(`Title: ${task.title}`)
+      console.log(`Status: ${task.status}`)
+    }
+    return 0
+  }
+
+  if (command === 'task' && subcommand === 'status') {
+    const base = parseBase(restRaw)
+    const taskId = base.remaining[0]
+    if (!taskId) throw new Error('task status requires TASK-ID')
+    const result = taskStatus(base.projectRoot, taskId)
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      if (!result.exists) {
+        console.log(`Task not found: ${taskId}`)
+        return 1
+      }
+      console.log('Atelier Task Status')
+      console.log(`ID: ${result.task!.id}`)
+      console.log(`Title: ${result.task!.title}`)
+      console.log(`Status: ${result.task!.status}`)
+      console.log(`Phase: ${result.task!.phase}`)
+      console.log(`Assigned: ${result.task!.assignedRoles.join(', ') || '(none)'}`)
+    }
+    return 0
+  }
+
+  if (command === 'task' && subcommand === 'assign') {
+    const base = parseBase(restRaw)
+    const taskId = base.remaining[0]
+    if (!taskId) throw new Error('task assign requires TASK-ID')
+    const roles = readRepeatedOption(base.remaining, '--role')
+    const agent = readOptionalOption(base.remaining, '--agent')
+    const task = assignTask({ projectRoot: base.projectRoot, taskId, roleIds: roles, agent })
+    if (base.json) {
+      console.log(JSON.stringify(task, null, 2))
+    } else {
+      console.log('Atelier Task Assign')
+      console.log(`Task: ${task.id}`)
+      console.log(`Roles: ${task.assignedRoles.join(', ') || '(none)'}`)
+      console.log(`Agent: ${task.assignedAgent ?? '(none)'}`)
+    }
+    return 0
+  }
+
+  if (command === 'task' && subcommand === 'close') {
+    const base = parseBase(restRaw)
+    const taskId = base.remaining[0]
+    if (!taskId) throw new Error('task close requires TASK-ID')
+    const outcome = readOptionalOption(base.remaining, '--outcome') as 'completed' | 'cancelled' | undefined
+    if (outcome && outcome !== 'completed' && outcome !== 'cancelled') {
+      throw new Error("--outcome must be 'completed' or 'cancelled'")
+    }
+    const task = closeTask(base.projectRoot, taskId, outcome)
+    if (base.json) {
+      console.log(JSON.stringify(task, null, 2))
+    } else {
+      console.log('Atelier Task Close')
+      console.log(`Task: ${task.id}`)
+      console.log(`Status: ${task.status}`)
+    }
+    return 0
+  }
+
+  if (command === 'task' && subcommand === 'split') {
+    const base = parseBase(restRaw)
+    const taskId = base.remaining[0]
+    if (!taskId) throw new Error('task split requires TASK-ID')
+    console.log('Atelier Task Split')
+    console.log('Subtask creation via CLI requires JSON input (--json-body).')
+    console.log(`Parent: ${taskId}`)
+    return 0
+  }
+
+  if (command === 'role' && subcommand === 'create') {
+    const base = parseBase(restRaw)
+    const id = readRequiredOption(base.remaining, '--id')
+    const title = readRequiredOption(base.remaining, '--title')
+    const pinned = readRepeatedOption(base.remaining, '--pinned')
+    createRole({ projectRoot: base.projectRoot, id, title, pinned })
+    if (base.json) {
+      console.log(JSON.stringify({ id, title }, null, 2))
+    } else {
+      console.log('Atelier Role Create')
+      console.log(`Role: ${id}`)
+      console.log(`Title: ${title}`)
+    }
+    return 0
+  }
+
+  if (command === 'role' && subcommand === 'edit') {
+    const base = parseBase(restRaw)
+    const roleId = base.remaining[0]
+    if (!roleId) throw new Error('role edit requires ROLE-ID')
+    const result = editRole(base.projectRoot, roleId, {})
+    if (base.json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      if (!result.role) {
+        console.log(`Role not found: ${roleId}`)
+        return 1
+      }
+      console.log('Atelier Role Edit')
+      console.log(`Role: ${roleId}`)
+      console.log('Preview:')
+      for (const line of result.preview) {
+        console.log(`  ${line}`)
+      }
+    }
+    return 0
+  }
+
   if (command === 'workflow' && subcommand === 'list') {
     const base = parseBase(restRaw)
     const entries = listAtelierRegistryEntries(base.projectRoot, 'workflow')
@@ -522,7 +1060,8 @@ export async function runCli(argv: readonly string[]) {
       throw new Error('--semantic-max-results must be a positive integer')
     }
     const semantic = base.remaining.includes('--semantic')
-    const plan = buildContextPlan({
+    const selectorV2 = base.remaining.includes('--selector-v2')
+    const plan = (selectorV2 ? buildGraphContextPlan : buildContextPlan)({
       projectRoot: base.projectRoot,
       workflowId: readRequiredOption(base.remaining, '--workflow'),
       roleIds: roles,
@@ -532,6 +1071,7 @@ export async function runCli(argv: readonly string[]) {
       mode: normalizeContextMode(readOptionalOption(base.remaining, '--mode')),
       semantic,
       semanticMaxResults: semanticMaxResults as number | undefined,
+      selectorV2,
     })
 
     if (base.json) {

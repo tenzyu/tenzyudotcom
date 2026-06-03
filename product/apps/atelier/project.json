@@ -38,6 +38,41 @@
       },
       "cache": false
     },
+    "scan": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts scan --project-root ../../.."
+      },
+      "outputs": [
+        "{workspaceRoot}/harness/atelier"
+      ],
+      "cache": false
+    },
+    "graph": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts graph --project-root ../../.."
+      },
+      "cache": false
+    },
+    "graph-status": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts status --project-root ../../.."
+      },
+      "cache": false
+    },
+    "graph-check": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts status --project-root ../../.. --json"
+      },
+      "cache": false
+    },
     "context-plan": {
       "executor": "nx:run-commands",
       "options": {
@@ -132,6 +167,112 @@
         "cwd": "product/apps/atelier",
         "command": "bun run ./src/cli.ts id rename --project-root ../../.."
       },
+      "cache": false
+    },
+    "policy-check": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts policy check --project-root ../../.."
+      },
+      "cache": false
+    },
+    "policy-explain": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts policy explain --project-root ../../.."
+      },
+      "cache": false
+    },
+    "policy-simulate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts policy simulate --project-root ../../.."
+      },
+      "cache": false
+    },
+    "task-create": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts task create --project-root ../../.."
+      },
+      "cache": false
+    },
+    "task-status": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts task status --project-root ../../.."
+      },
+      "cache": false
+    },
+    "task-close": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts task close --project-root ../../.."
+      },
+      "cache": false
+    },
+    "role-create": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts role create --project-root ../../.."
+      },
+      "cache": false
+    },
+    "role-edit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts role edit --project-root ../../.."
+      },
+      "cache": false
+    },
+    "controls-list": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts controls list --project-root ../../.."
+      },
+      "cache": false
+    },
+    "controls-coverage": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts controls coverage --project-root ../../.."
+      },
+      "cache": false
+    },
+    "controls-missing": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts controls missing --project-root ../../.."
+      },
+      "cache": false
+    },
+    "reconcile": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts reconcile --project-root ../../.."
+      },
+      "outputs": [],
+      "cache": false
+    },
+    "repair": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "product/apps/atelier",
+        "command": "bun run ./src/cli.ts repair --project-root ../../.. --dry-run"
+      },
+      "outputs": [],
       "cache": false
     },
     "generate": {

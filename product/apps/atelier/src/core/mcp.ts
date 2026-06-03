@@ -5,12 +5,24 @@ import { z } from 'zod'
 import { buildContextPlan, normalizeContextMode } from './context'
 import { runDoctor } from './doctor'
 import { generateGeneratedFiles } from './generate'
+import {
+  buildGraph,
+  computeGraphStatus,
+  isGraphStale,
+  readGraph,
+  scanProject,
+  writeGraph,
+} from './graph'
 import { compileIndexes } from './indexer'
 import { promoteKnowledgeProposal, proposeKnowledge, rejectKnowledgeProposal } from './knowledge'
 import { listAtelierRegistryEntries } from './llm-protocol'
+import { checkPolicy, explainPolicy } from './policy'
+import { createTask, assignTask, taskStatus, closeTask, createRole, editRole } from './tasks'
+import { listControls, buildCoverageReport, findMissingControls } from './controls'
 import { repoOwner } from './owner'
 import { renameId } from './rename'
 import { closeRun, initRun, runStatus } from './runs'
+import { reconcile, repairDryRun } from './reconciler'
 
 export type McpServerOptions = {
   projectRoot: string
@@ -110,6 +122,59 @@ export function buildMcpServer(options: McpServerOptions): McpServer {
       const write = bool(args.write) && !bool(args.check)
       const result = compileIndexes({ projectRoot, write, check: bool(args.check) })
       return toJsonResult(result, result.ok)
+    }
+  )
+
+  registerTool(
+    server,
+    'atelier_scan',
+    {
+      title: 'Atelier Scan',
+      description:
+        'Observe project artifacts and build the Artifact Graph. Read-only by default; pass write=true to persist the snapshot.',
+      inputSchema: {
+        write: z
+          .boolean()
+          .default(false)
+          .describe('Persist the graph snapshot to harness/atelier/graph.json when true.'),
+      },
+    },
+    async (args) => {
+      const result = scanProject(projectRoot)
+      if (bool(args.write)) writeGraph(projectRoot, result.graph)
+      return toJsonResult(result, result.errors.length === 0)
+    }
+  )
+
+  registerTool(
+    server,
+    'atelier_graph',
+    {
+      title: 'Atelier Graph',
+      description:
+        'Display the current Artifact Graph snapshot. Reads from cache or builds on demand. Read-only.',
+      inputSchema: {},
+    },
+    async () => {
+      const graph = readGraph(projectRoot) ?? buildGraph(projectRoot)
+      return toJsonResult(graph)
+    }
+  )
+
+  registerTool(
+    server,
+    'atelier_graph_status',
+    {
+      title: 'Atelier Graph Status',
+      description:
+        'Summarize graph health, stale artifacts, and orphaned controls. Also reports whether the cached graph is stale. Read-only.',
+      inputSchema: {},
+    },
+    async () => {
+      const graph = readGraph(projectRoot) ?? buildGraph(projectRoot)
+      const stale = isGraphStale(projectRoot, graph)
+      const status = computeGraphStatus(graph)
+      return toJsonResult({ graph: status, stale })
     }
   )
 
@@ -408,6 +473,207 @@ export function buildMcpServer(options: McpServerOptions): McpServer {
 
   registerTool(
     server,
+    'atelier_task_create',
+    {
+      title: 'Atelier Task Create',
+      description: 'Create a new task artifact. Requires confirm=true.',
+      inputSchema: {
+        title: z.string().describe('Task title.'),
+        description: z.string().describe('Task description.'),
+        phase: z.string().optional().describe('Phase identifier.'),
+        scope: z.string().optional().describe('Scope path.'),
+        roleIds: z.array(z.string()).optional().describe('Assigned role IDs.'),
+        parentTask: z.string().optional().describe('Parent task ID.'),
+        confirm: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      requireMutation(options.allowMutations, 'atelier_task_create', boolOptional(args.confirm))
+      const task = createTask({
+        projectRoot,
+        title: text(args.title),
+        description: text(args.description),
+        phase: text(args.phase) || undefined,
+        scope: text(args.scope) || undefined,
+        assignedRoles: textArray(args.roleIds),
+        parentTask: text(args.parentTask) || null,
+      })
+      return toJsonResult(task)
+    }
+  )
+
+  registerTool(
+    server,
+    'atelier_task_status',
+    {
+      title: 'Atelier Task Status',
+      description: 'Inspect a task artifact. Read-only.',
+      inputSchema: {
+        taskId: z.string().describe('Task ID to inspect.'),
+      },
+    },
+    async (args) => toJsonResult(taskStatus(projectRoot, text(args.taskId)))
+  )
+
+  registerTool(
+    server,
+    'atelier_task_assign',
+    {
+      title: 'Atelier Task Assign',
+      description: 'Assign roles or agent to a task. Requires confirm=true.',
+      inputSchema: {
+        taskId: z.string().describe('Task ID to assign.'),
+        roleIds: z.array(z.string()).optional().describe('Role IDs to assign.'),
+        agent: z.string().optional().describe('Agent name to assign.'),
+        confirm: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      requireMutation(options.allowMutations, 'atelier_task_assign', boolOptional(args.confirm))
+      return toJsonResult(assignTask({ projectRoot, taskId: text(args.taskId), roleIds: textArray(args.roleIds), agent: text(args.agent) || undefined }))
+    }
+  )
+
+  registerTool(
+    server,
+    'atelier_task_close',
+    {
+      title: 'Atelier Task Close',
+      description: 'Close a task as completed or cancelled. Requires confirm=true.',
+      inputSchema: {
+        taskId: z.string().describe('Task ID to close.'),
+        outcome: z.enum(['completed', 'cancelled']).optional().describe('Close outcome.'),
+        confirm: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      requireMutation(options.allowMutations, 'atelier_task_close', boolOptional(args.confirm))
+      return toJsonResult(closeTask(projectRoot, text(args.taskId), text(args.outcome) as 'completed' | 'cancelled' | undefined))
+    }
+  )
+
+  registerTool(
+    server,
+    'atelier_role_create',
+    {
+      title: 'Atelier Role Create',
+      description: 'Create a new role harness document. Requires confirm=true.',
+      inputSchema: {
+        id: z.string().describe('Role symbolic ID.'),
+        title: z.string().describe('Role title.'),
+        pinned: z.array(z.string()).optional().describe('Pinned document IDs.'),
+        confirm: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      requireMutation(options.allowMutations, 'atelier_role_create', boolOptional(args.confirm))
+      return toJsonResult({ id: createRole({ projectRoot, id: text(args.id), title: text(args.title), pinned: textArray(args.pinned) }) })
+    }
+  )
+
+  registerTool(
+    server,
+    'atelier_role_edit',
+    {
+      title: 'Atelier Role Edit',
+      description: 'Preview role edits (selector impact, pinned changes). Read-only preview.',
+      inputSchema: {
+        roleId: z.string().describe('Role ID to edit.'),
+      },
+    },
+    async (args) => toJsonResult(editRole(projectRoot, text(args.roleId), {}))
+  )
+
+  registerTool(
+    server,
+    'atelier_policy_check',
+    {
+      title: 'Atelier Policy Check',
+      description: 'Evaluate governance policy for a path, command, or tool. Read-only.',
+      inputSchema: {
+        path: z.string().optional().describe('File path to evaluate.'),
+        command: z.string().optional().describe('Shell command to evaluate.'),
+        tool: z.string().optional().describe('Tool name to evaluate.'),
+      },
+    },
+    async (args) => toJsonResult(checkPolicy({ projectRoot, path: text(args.path), command: text(args.command), tool: text(args.tool) }))
+  )
+
+  registerTool(
+    server,
+    'atelier_policy_explain',
+    {
+      title: 'Atelier Policy Explain',
+      description: 'Explain policy rules and their decisions. Read-only.',
+      inputSchema: {
+        ruleId: z.string().optional().describe('Specific rule ID to explain.'),
+      },
+    },
+    async (args) => toJsonResult(explainPolicy(projectRoot, text(args.ruleId) || undefined))
+  )
+
+  registerTool(
+    server,
+    'atelier_controls_list',
+    {
+      title: 'Atelier Controls List',
+      description:
+        'Observe and list all control mechanisms (checks, linters, hooks, tests, permissions, etc.) from the current project. Read-only.',
+      inputSchema: {},
+    },
+    async () => toJsonResult(listControls(projectRoot))
+  )
+
+  registerTool(
+    server,
+    'atelier_controls_coverage',
+    {
+      title: 'Atelier Controls Coverage',
+      description:
+        'Report which knowledge items have which control mechanisms. Highlights missing and orphaned controls. Read-only.',
+      inputSchema: {},
+    },
+    async () => toJsonResult(buildCoverageReport(projectRoot))
+  )
+
+  registerTool(
+    server,
+    'atelier_controls_missing',
+    {
+      title: 'Atelier Controls Missing',
+      description:
+        'List knowledge items that lack one or more control mechanism types. Read-only.',
+      inputSchema: {},
+    },
+    async () => toJsonResult(findMissingControls(projectRoot))
+  )
+
+  registerTool(
+    server,
+    'atelier_reconcile',
+    {
+      title: 'Atelier Reconcile',
+      description:
+        'Reconcile the Artifact Graph against the current filesystem state, identifying orphan sources, missing controls, policy violations, and curated-edit drifts. Read-only.',
+      inputSchema: {},
+    },
+    async () => toJsonResult(reconcile({ projectRoot }))
+  )
+
+  registerTool(
+    server,
+    'atelier_repair',
+    {
+      title: 'Atelier Repair (Dry Run)',
+      description:
+        'Preview what reconcile would change without applying any mutations. Read-only (dry-run only for now).',
+      inputSchema: {},
+    },
+    async () => toJsonResult(repairDryRun({ projectRoot }))
+  )
+
+  registerTool(
+    server,
     'atelier_generate',
     {
       title: 'Atelier Generate',
@@ -451,6 +717,9 @@ export async function runMcpServer(options: McpServerOptions): Promise<void> {
 export const MCP_TOOL_NAMES = [
   'atelier_doctor',
   'atelier_index',
+  'atelier_scan',
+  'atelier_graph',
+  'atelier_graph_status',
   'atelier_context_plan',
   'atelier_workflow_list',
   'atelier_role_list',
@@ -463,4 +732,11 @@ export const MCP_TOOL_NAMES = [
   'atelier_id_rename',
   'atelier_repo_owner',
   'atelier_generate',
+  'atelier_reconcile',
+  'atelier_repair',
+  'atelier_controls_list',
+  'atelier_controls_coverage',
+  'atelier_controls_missing',
+  'atelier_policy_check',
+  'atelier_policy_explain',
 ] as const

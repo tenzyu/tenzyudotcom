@@ -11,11 +11,200 @@ export type HarnessKind =
   | 'adapter'
   | 'canon'
 
+export type ArtifactKind =
+  | 'markdown'
+  | 'knowledge'
+  | 'check'
+  | 'skill'
+  | 'linter'
+  | 'role'
+  | 'task'
+  | 'permission'
+  | 'hook'
+  | 'agent'
+  | 'team'
+  | 'run'
+  | 'trace'
+  | 'source-file'
+  | 'generated-file'
+  | 'decision'
+  | 'product-intent'
+  | 'control-mechanism'
+
+export type EdgeKind =
+  | 'derives_from'
+  | 'implements'
+  | 'satisfies'
+  | 'guards'
+  | 'validates'
+  | 'selects'
+  | 'scopes'
+  | 'supersedes'
+  | 'conflicts_with'
+  | 'observed_from'
+  | 'emitted_as'
+  | 'edited_by'
+
+export type OwnershipMode = 'observed' | 'generated' | 'managed' | 'curated' | 'external' | 'deprecated'
+
+export type ArtifactStatus = 'active' | 'stale' | 'orphaned' | 'deprecated' | 'archived'
+
+export type Artifact = {
+  id: string
+  kind: ArtifactKind
+  path: string
+  contentHash: string
+  metadata: Record<string, unknown>
+  ownership: OwnershipMode
+  status: ArtifactStatus
+}
+
+export type Edge = {
+  from: string
+  to: string
+  kind: EdgeKind
+  confidence: 'high' | 'medium' | 'low'
+  source: string
+}
+
+export type GraphSnapshot = {
+  version: 1
+  generatedAt: string
+  artifacts: Artifact[]
+  edges: Edge[]
+}
+
+export type ScanResult = {
+  graph: GraphSnapshot
+  observed: number
+  errors: string[]
+}
+
+export type GraphStatus = {
+  artifactCount: number
+  edgeCount: number
+  kindCounts: Record<string, number>
+  staleArtifacts: Artifact[]
+  orphanedArtifacts: Artifact[]
+  unresolvedCount: number
+}
+
 export type HarnessStatus = 'draft' | 'active' | 'deprecated' | 'archived'
 
 export type Strictness = 'strict' | 'indexed' | 'loose'
 
 export type DiagnosticSeverity = 'error' | 'warning' | 'info'
+
+export type EventKind =
+  | 'file_changed'
+  | 'file_moved'
+  | 'file_deleted'
+  | 'artifact_observed'
+  | 'artifact_edited'
+  | 'artifact_deleted'
+  | 'artifact_emitted'
+  | 'run_started'
+  | 'run_completed'
+  | 'rule_changed'
+  | 'policy_decision'
+  | 'reconciliation_finding'
+
+export type RiskAction = 'silent' | 'auto-reconcile' | 'advisory' | 'task' | 'human-decision' | 'block'
+
+export type AtelierEvent = {
+  id: string
+  timestamp: string
+  kind: EventKind
+  payload: Record<string, unknown>
+  source: string
+}
+
+export type ReconciliationFinding = {
+  kind: 'orphan-source' | 'missing-control' | 'moved-artifact' | 'deleted-artifact' | 'policy-violation' | 'curated-edit'
+  riskAction: RiskAction
+  artifactId: string
+  artifactPath: string
+  message: string
+  details?: Record<string, unknown>
+}
+
+export type ControlType =
+  | 'check'
+  | 'linter'
+  | 'typecheck'
+  | 'test'
+  | 'hook'
+  | 'permission'
+  | 'generator'
+  | 'codemod'
+  | 'template'
+  | 'runtime-guard'
+  | 'review-rule'
+  | 'context-selector'
+  | 'ci-gate'
+  | 'ui-constraint'
+
+export type ControlOwnershipMode = 'observed' | 'generated' | 'curated' | 'inferred'
+
+export type ControlProvenance = 'generated-check' | 'eslint' | 'biome' | 'prettier' | 'nx-target' | 'package-script' | 'ci-file' | 'hook-script' | 'policy-file' | 'test-file' | 'selector' | 'manifest' | 'template-file' | 'runner-config'
+
+export type ControlMechanism = {
+  id: string
+  type: ControlType
+  name: string
+  path: string
+  ownership: ControlOwnershipMode
+  provenance: ControlProvenance
+  targets: string[]
+  targetIntents: string[]
+  metadata: Record<string, unknown>
+}
+
+export type ControlCoverageEntry = {
+  knowledgeId: string
+  knowledgePath: string
+  controls: ControlMechanism[]
+  missingTypes: ControlType[]
+  coverageScore: number
+}
+
+export type ControlCoverageReport = {
+  totalKnowledge: number
+  coveredKnowledge: number
+  uncoveredKnowledge: number
+  totalControls: number
+  orphanedControls: ControlMechanism[]
+  entries: ControlCoverageEntry[]
+  typeCounts: Record<string, number>
+}
+
+export type SelectorV2Input = {
+  projectRoot?: string
+  workflowId: string
+  roleIds: string[]
+  inputPath: string
+  intent: string
+  requiredOnly?: boolean
+  mode?: 'compact' | 'full' | 'linked'
+  semantic?: boolean
+  semanticMaxResults?: number
+  selectorV2?: boolean
+}
+
+export type SelectorV2Trace = {
+  type: 'role' | 'task' | 'phase' | 'scope' | 'diff' | 'risk' | 'permission' | 'budget'
+  decision: string
+  reason: string
+  sourceArtifacts: string[]
+}
+
+export type PermissionEnvelope = {
+  roleId: string
+  ownershipModes: string[]
+  allowedKinds: string[]
+  allowedPaths: string[]
+  sourceCount: number
+}
 
 export type DiagnosticCode =
   | 'DUPLICATE_ID'
@@ -51,7 +240,9 @@ export type DiagnosticCode =
   | 'INVALID_TAG_FORMAT'
   | 'ID_NAMESPACE_MISMATCH'
   | 'CRITICALITY_UNCOVERED'
-  | 'EMPTY_KNOWLEDGE_CARD'
+  |   'EMPTY_KNOWLEDGE_CARD'
+  | 'STALE_ARTIFACT'
+  | 'ORPHAN_ARTIFACT'
 
 export type HarnessFrontmatter = {
   schema?: unknown
