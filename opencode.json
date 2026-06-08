@@ -18,25 +18,25 @@
       "enabled": true
     }
   },
-  "instructions": ["AGENTS.md", ".opencode/agents/*.md"],
+  "instructions": ["AGENTS.md"],
   "lsp": true,
   "plugin": [
     [
       "opencode-goal-plugin",
       {
-        "maxTurns": 40,
+        "maxTurns": 180,
         "maxDurationMs": 21600000,
-        "maxTokens": 4000000,
-        "minDelayMs": 1500,
-        "maxRecentMessages": 200,
-        "noProgressTokenThreshold": 50,
-        "noProgressTurnsBeforePause": 5,
+        "maxTokens": 10000000,
+        "minDelayMs": 1000,
+        "maxRecentMessages": 80,
+        "noProgressTokenThreshold": 80,
+        "noProgressTurnsBeforePause": 8,
         "budgetWrapupRatio": 0.9,
-        "maxPromptFailures": 10,
+        "maxPromptFailures": 16,
         "persistState": true,
         "stateFilePath": ".opencode/opencode-goal-plugin/state.json",
         "resultRetentionMs": 604800000,
-        "maxStoredResults": 200
+        "maxStoredResults": 80
       }
     ]
   ],
@@ -47,15 +47,23 @@
       "dist/**",
       "build/**",
       "coverage/**",
-      "harness/knowledge/implementation-control/atelier/state/legacy/**",
-      "harness/knowledge/implementation-control/atelier/archive/**"
+      "target/**",
+      ".atelier/v0/views/**",
+      ".atelier/v0/**/_fixtures/**",
+      "harness/atelier-autopoiesis/work/**",
+      ".atelier/v0/edges/**",
+      ".atelier/v0/anchors/**",
+      ".atelier/v0/indexes/**",
+      "*.zip",
+      "*.log",
+      "harness/atelier-autopoiesis/work/checkpoints/*.raw.*"
     ]
   },
   "command": {
     "goal": {
       "description": "Set a session-scoped goal and auto-continue until complete. Provided by opencode-goal-plugin.",
       "template": "$ARGUMENTS",
-      "agent": "atelier-coordinator"
+      "agent": "atelier-autopoiesis-coordinator"
     }
   }
 }
