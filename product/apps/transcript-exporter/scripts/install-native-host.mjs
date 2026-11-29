@@ -1,0 +1,11 @@
+import {mkdir,writeFile,chmod} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const name='com.tenzyudotcom.transcript_exporter';
+const path=fileURLToPath(new URL('../native/host.mjs',import.meta.url));
+const directory=join(homedir(),'.mozilla','native-messaging-hosts');
+await mkdir(directory,{recursive:true,mode:0o700});
+await chmod(path,0o755);
+await writeFile(join(directory,name+'.json'),JSON.stringify({name,description:'Local transcript archive writer',path,type:'stdio',allowed_extensions:['transcript-exporter@tenzyudotcom.local']},null,2)+'\n',{mode:0o600});
+console.log('Registered '+name);

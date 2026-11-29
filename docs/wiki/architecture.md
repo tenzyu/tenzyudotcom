@@ -28,7 +28,9 @@ Apps compose libraries. Packages contain reusable business rules and shared tech
 
 - `product/apps/web`: Next.js route handlers, localized URL policy, presentation, content storage binding, editor authentication and cache policy. Existing public routes are blog, notes, scraps, links, tools, osu and portfolio.
 - `product/apps/osu-skin-workbench`: Tauri native filesystem operations and a React/Vite application. Imports pure skin projection and reusable UI.
-- `product/apps/chatgpt-partial-html-export`: Firefox extension that reads the visible DOM and writes via Downloads or Native Messaging. It does not use private APIs.
+- `product/apps/transcript-exporter`: Firefox extension that exports observed conversation responses or visible messages to local snapshots without issuing private API requests. JSON is canonical; HTML is derived.
+- `product/apps/transcript-viewer`: independent read-only loopback viewer for transcript archives.
+- `product/packages/transcript-core` and `product/packages/transcript-storage`: snapshot schema, source adapter, and local archive storage.
 
 Apps import packages through public exports. Packages do not import apps. Generic UI runtime cannot import supporting UI runtime. Stories can demonstrate both. Supporting storage cannot import publishing or Next. Publishing cannot import storage or Next. App adapters bind capabilities to environment and framework services. The external `tenzyudotcom-content` repository owns authored content.
 

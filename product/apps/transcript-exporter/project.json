@@ -1,16 +1,26 @@
 {
-  "name": "@tenzyu/chatgpt-partial-html-export",
+  "name": "transcript-exporter",
   "projectType": "application",
+  "sourceRoot": "product/apps/transcript-exporter/src",
   "tags": [
     "type:app",
     "runtime:firefox"
   ],
+  "implicitDependencies": [
+    "transcript-core",
+    "transcript-storage"
+  ],
   "targets": {
+    "build": {
+      "outputs": [
+        "{projectRoot}/dist"
+      ]
+    },
     "check": {
       "executor": "nx:noop",
       "dependsOn": [
-        "check:syntax",
-        "test"
+        "test",
+        "build"
       ],
       "cache": false
     },

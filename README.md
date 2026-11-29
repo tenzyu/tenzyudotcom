@@ -10,7 +10,7 @@ TypeScript 7 runs the native `tsc` executable (`@typescript/native`). The offici
 | --- | --- | --- |
 | Web | `product/apps/web` | Public routes, blog/MDX, notes, scraps, osu!, portfolio, Intlayer and editor |
 | Skin workbench | `product/apps/osu-skin-workbench` | React/Vite UI and Tauri Rust native file operations |
-| ChatGPT HTML exporter | `product/apps/chatgpt-partial-html-export` | Firefox extension that exports the visible DOM to local HTML |
+| Transcript exporter | `product/apps/transcript-exporter` | Firefox extension for local JSON snapshots and HTML |
 | UI | `product/packages/ui` | Shared components, styles and Storybook |
 | Skin core | `product/packages/osu-skin-core` | Runtime-pure classification, models and contracts |
 | Publishing domain | `product/packages/publishing-domain` | Blog, Notes, Links and Scraps domain API, independent of Next.js |
@@ -32,7 +32,7 @@ bun nx run web:dev
 
 The root `bun.lock` is the only JavaScript lockfile for the workspace. Run dependency installation commands from the repository root. On neko7, the approved `.envrc` loads the development shell with nix-direnv. Execute commands directly instead of wrapping each call in `nix develop -c`. Next.js prints the Web development URL when the server starts. Production builds may require read-only access to external content. Do not replace failed reads with synthetic empty data.
 
-For native work, run `nix develop .#skin-workbench`, then `bun nx run skin-workbench:dev`. For Vite-only work, run `bun nx run skin-workbench:dev-vite`. The Firefox extension has its [own installation guide](product/apps/chatgpt-partial-html-export/README.md).
+For native work, run `nix develop .#skin-workbench`, then `bun nx run skin-workbench:dev`. For Vite-only work, run `bun nx run skin-workbench:dev-vite`. The Firefox extension has its [own installation guide](product/apps/transcript-exporter/README.md).
 
 ## Verification commands
 

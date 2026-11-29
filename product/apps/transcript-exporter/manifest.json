@@ -1,0 +1,42 @@
+{
+  "manifest_version": 2,
+  "name": "Transcript Exporter",
+  "version": "0.1.0",
+  "description": "Export local conversation snapshots on demand.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "transcript-exporter@tenzyudotcom.local",
+      "strict_min_version": "115.0"
+    }
+  },
+  "permissions": [
+    "downloads",
+    "storage",
+    "nativeMessaging",
+    "webRequest",
+    "webRequestBlocking",
+    "https://chatgpt.com/*"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "browser_action": {
+    "default_title": "Transcript Exporter",
+    "default_popup": "popup.html"
+  }
+}

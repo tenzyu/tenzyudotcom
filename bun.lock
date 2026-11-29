@@ -27,8 +27,8 @@
         "typescript": "catalog:",
       },
     },
-    "product/apps/chatgpt-partial-html-export": {
-      "name": "@tenzyu/chatgpt-partial-html-export",
+    "product/apps/transcript-exporter": {
+      "name": "@tenzyu/transcript-exporter",
       "version": "0.1.0",
     },
     "product/apps/osu-skin-workbench": {
@@ -1114,7 +1114,7 @@
 
     "@tauri-apps/plugin-dialog": ["@tauri-apps/plugin-dialog@2.8.4", "", { "dependencies": { "@tauri-apps/api": "^2.12.0" } }, "sha512-+6ZOiXenOaxXwb8qCbBPdT2jX2cFPaVVHGIskrpmJLpmWj+qKRTD6X/z9x7hTdSQn7NedcoXCkWGej4a7dC4lw=="],
 
-    "@tenzyu/chatgpt-partial-html-export": ["@tenzyu/chatgpt-partial-html-export@workspace:product/apps/chatgpt-partial-html-export"],
+    "@tenzyu/transcript-exporter": ["@tenzyu/transcript-exporter@workspace:product/apps/transcript-exporter"],
 
     "@tenzyu/osu-skin-core": ["@tenzyu/osu-skin-core@workspace:product/packages/osu-skin-core"],
 
