@@ -47,20 +47,51 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="transcript-firefox-") as tmp:
             tmp=Path(tmp);downloads=tmp/"downloads";downloads.mkdir()
+            home=tmp/"home";home.mkdir();native=tmp/"native";native.mkdir()
+            env={**os.environ,"HOME":str(home)}
+            subprocess.run(["node",str(ROOT/"scripts/install-native-host.mjs")],env=env,check=True,timeout=30)
             xpi=tmp/"fixture.xpi"
             manifest=json.loads((ROOT/"dist/manifest.json").read_text())
             assert manifest["permissions"]==["downloads","storage","nativeMessaging","webRequest","webRequestBlocking","https://chatgpt.com/*"]
             manifest["permissions"][-1]="http://127.0.0.1/*"
             manifest["content_scripts"][0]["matches"]=["http://127.0.0.1/*"]
+            manifest["background"]["scripts"].append("fixture-background.js")
+            manifest["content_scripts"][0]["js"].append("fixture-content.js")
             with zipfile.ZipFile(xpi,"w") as z:
                 z.writestr("manifest.json",json.dumps(manifest))
                 for path in (ROOT/"dist").iterdir():
                     if path.name=="manifest.json" or not path.is_file():continue
                     if path.suffix==".js":
-                        z.writestr(path.name,path.read_text().replace("https://chatgpt.com",origin))
+                        script=path.read_text().replace("https://chatgpt.com",origin)
+                        script=script.replace('origin + "/backend-api/conversations/*"', '"http://127.0.0.1/backend-api/conversations/*"')
+                        z.writestr(path.name,script)
+                    elif path.name=="popup.html":
+                        z.writestr(path.name,path.read_text().replace("</body>",'<script defer src="fixture-popup.js"></script></body>'))
                     else:z.write(path,path.name)
+                z.writestr("fixture-background.js", """browser.runtime.onMessage.addListener((m,s)=>{
+                  if(m?.type==='fixture-open')return browser.tabs.create({url:browser.runtime.getURL('popup.html'),active:false}).then(()=>true);
+                  if(m?.type==='fixture-command')return browser.runtime.sendMessage({...m,type:'fixture-ui',tabId:s.tab.id});
+                  return false;
+                });""")
+                z.writestr("fixture-content.js", """document.addEventListener('fixture-command',async()=>{
+                  const root=document.documentElement;
+                  try{root.dataset.fixtureResponse=JSON.stringify(await browser.runtime.sendMessage({
+                    ...JSON.parse(root.dataset.fixtureCommand),type:JSON.parse(root.dataset.fixtureCommand).action==='open'?'fixture-open':'fixture-command'
+                  }));}catch(e){root.dataset.fixtureResponse=JSON.stringify({error:String(e)});}
+                });""")
+                z.writestr("fixture-popup.js", """browser.runtime.onMessage.addListener(m=>{
+                  if(m?.type!=='fixture-ui')return false;
+                  return (async()=>{
+                    if(m.action==='ready')return {ok:true};
+                    if(m.action==='directory'){
+                      await browser.storage.local.set({directory:m.directory});
+                      return {ok:true};
+                    }
+                    return browser.runtime.sendMessage({type:'transcript-action',action:m.action,format:m.format,tabId:m.tabId});
+                  })();
+                });""")
             with open(tmp/"driver.log","w+") as log:
-                driver=subprocess.Popen(["geckodriver","--host","127.0.0.1","--port","4445"],stdout=log,stderr=log)
+                driver=subprocess.Popen(["geckodriver","--host","127.0.0.1","--port","4445"],stdout=log,stderr=log,env=env)
                 session=None
                 def request(method,path,body=None):
                     req=urllib.request.Request("http://127.0.0.1:4445"+path,
@@ -82,16 +113,49 @@ def main():
                     def js(script):return request("POST",session+"/execute/sync",{"script":script,"args":[]})
                     until(lambda:js("return document.querySelectorAll('.transcript-export-controls button').length===2"),"content controls")
                     js("document.querySelector('.transcript-export-controls button').click()")
-                    files=until(lambda:list(downloads.rglob("*.json")),"JSON downloaded")
+                    until(lambda:js("return document.querySelector('.transcript-export-controls button').textContent==='Exported JSON'"),"JSON completed")
+                    files=until(lambda:[p for p in downloads.rglob("*.json") if p.stat().st_size>0],"JSON downloaded")
                     snapshot=json.loads(files[0].read_text())
                     assert snapshot["coverage"]["activePath"]=="partial"
                     assert snapshot["messages"]["m0"]["parts"][0]["text"]=="Synthetic 日本語"
                     js("document.querySelectorAll('.transcript-export-controls button')[1].click()")
-                    html=until(lambda:list(downloads.rglob("*.html")),"HTML downloaded")
+                    until(lambda:js("return document.querySelectorAll('.transcript-export-controls button')[1].textContent==='Exported HTML'"),"HTML completed")
+                    html=until(lambda:[p for p in downloads.rglob("*.html") if p.stat().st_size>0],"HTML downloaded")
                     assert "Synthetic 日本語" in html[0].read_text()
-                    print(json.dumps({"firefox":created["capabilities"].get("browserVersion"),"visibleJson":"pass","derivedHtml":"pass"}))
+                    def command(action, **kwargs):
+                        js("delete document.documentElement.dataset.fixtureResponse")
+                        request("POST",session+"/execute/sync",{"script":"document.documentElement.dataset.fixtureCommand=JSON.stringify(arguments[0]);document.dispatchEvent(new Event('fixture-command'));","args":[{"action":action,**kwargs}]})
+                        result=until(lambda:js("return document.documentElement.dataset.fixtureResponse"),"fixture response",90)
+                        return json.loads(result)
+                    assert command("open") is True
+                    until(lambda:command("ready").get("ok"),"popup ready")
+                    started=command("start");assert started.get("ok"),started
+                    data=request("POST",session+"/execute/async",{"script":"const done=arguments[arguments.length-1];fetch(arguments[0],{cache:'no-store'}).then(r=>r.text()).then(done,e=>done(String(e)));","args":[origin+"/backend-api/conversations/"+CID]})
+                    assert data==BODY.decode(), "Response forwarding must preserve every byte"
+                    def ready_capture():
+                        state=command("status")
+                        info=state.get("observation") or {}
+                        if info.get("omitted"):raise AssertionError(state)
+                        return state if info.get("captures")==1 and info.get("inflight")==0 else None
+                    observing=until(ready_capture,"network capture ready");print("Observation:",observing,flush=True)
+                    result=command("observed",format="json")
+                    assert result.get("ok"),result
+                    observed=until(lambda:[p for p in downloads.rglob("*.json") if p not in files],"observed download")
+                    snap=json.loads(observed[0].read_text())
+                    assert snap["capture"]["method"]=="observed-network"
+                    assert snap["messages"]["m0"]["parts"][0]["text"]=="Synthetic 日本語"
+                    assert command("directory",directory=str(native)).get("ok")
+                    started=command("start");assert started.get("ok"),started
+                    data=request("POST",session+"/execute/async",{"script":"const done=arguments[arguments.length-1];fetch(arguments[0],{cache:'no-store'}).then(r=>r.text()).then(done,e=>done(String(e)));","args":[origin+"/backend-api/conversations/"+CID]})
+                    assert data==BODY.decode()
+                    observing=until(ready_capture,"native capture ready");print("Observation:",observing,flush=True)
+                    result=command("observed",format="json")
+                    assert result.get("ok"),result
+                    saved=until(lambda:list(native.glob("*.json")),"native snapshot")
+                    assert json.loads(saved[0].read_text())["capture"]["method"]=="observed-network"
+                    print(json.dumps({"firefox":created["capabilities"].get("browserVersion"),"visibleJson":"pass","derivedHtml":"pass","observedNetwork":"pass","nativeMessaging":"pass"}))
                 except Exception:
-                    log.seek(0);print(log.read()[-5000:]);raise
+                    log.seek(0);print(log.read()[-1000:]);raise
                 finally:
                     if session:
                         try:request("DELETE",session)

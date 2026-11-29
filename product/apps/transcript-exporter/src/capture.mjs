@@ -11,13 +11,14 @@ export const conversationId=url=>{
 };
 const MAX_TOTAL=32*1024*1024,MAX_RESPONSE=20*1024*1024,MAX_REQUESTS=128;
 export function createSession({tabId,id,epoch=crypto.randomUUID(),onChange=()=>{}}){
-  let phase='observing',retained=0,buffered=0,omitted=0;
+  let phase='observing',retained=0,buffered=0,omitted=0,lastFailure=null;
+  function omit(reason){omitted++;lastFailure=reason;}
   const captures=[],requests=new Map();
   function abandon(request){
     if(!requests.delete(request.key))return;
     buffered-=request.size;
     request.chunks.length=0;
-    try{request.filter.disconnect();}catch{}
+    if(!request.ended)try{request.filter.disconnect();}catch{}
     onChange();
   }
   function tap(details,open){
@@ -27,44 +28,54 @@ export function createSession({tabId,id,epoch=crypto.randomUUID(),onChange=()=>{
       if(url&&(!url.startsWith(origin+'/')))return false;
     }
     if(requests.size>=4||captures.length>=MAX_REQUESTS||retained>=MAX_TOTAL){
-      omitted++;onChange();return false;
+      omit('capture-budget');onChange();return false;
     }
     let filter;
-    try{filter=open(details.requestId);}catch{omitted++;onChange();return false;}
-    const request={key:details.requestId,filter,size:0,chunks:[],status:null};
+    try{filter=open(details.requestId);}catch{omit('filter-open');onChange();return false;}
+    const request={key:details.requestId,filter,size:0,chunks:[],status:null,ended:false,details};
     requests.set(request.key,request);
     filter.ondata=event=>{
-      try{filter.write(event.data);}catch{omitted++;abandon(request);return;}
       if(!requests.has(request.key))return;
+      try{filter.write(event.data);}catch{omit('filter-write');abandon(request);return;}
       const bytes=new Uint8Array(event.data);
       if(request.size+bytes.length>MAX_RESPONSE||retained+buffered+bytes.length>MAX_TOTAL){
-        omitted++;abandon(request);return;
+        omit('byte-limit');abandon(request);return;
       }
       try{request.chunks.push(bytes.slice());request.size+=bytes.length;buffered+=bytes.length;}
-      catch{omitted++;abandon(request);}
+      catch{omit('buffer-allocation');abandon(request);}
     };
     filter.onstop=()=>{
-      if(!requests.delete(request.key))return;
-      buffered-=request.size;
-      try{
-        filter.close();
-        if(phase!=='observing'||request.status!==200){omitted++;return;}
-        const decoder=new TextDecoder('utf-8',{fatal:true});
-        const response=request.chunks.map(chunk=>decoder.decode(chunk,{stream:true})).join('')+decoder.decode();
-        retained+=request.size;
-        captures.push({url:details.url,method:details.method,status:200,tabId,epoch,response});
-      }catch{omitted++;try{filter.disconnect();}catch{}}
-      finally{request.chunks.length=0;onChange();}
+      if(!requests.has(request.key))return;
+      try{filter.close();}catch{omit('filter-close');abandon(request);return;}
+      request.ended=true;
+      finalize(request);
     };
-    filter.onerror=()=>{omitted++;abandon(request);};
+    filter.onerror=()=>{if(requests.has(request.key)){omit('filter-error');abandon(request);}};
     onChange();
     return true;
   }
+  // Firefox can deliver HTTP status and stream completion in either order.
+  function finalize(request){
+    if(!request.ended||request.status===null||!requests.delete(request.key))return;
+    buffered-=request.size;
+    try{
+      if(phase!=='observing'||request.status!==200){omit('response-status');return;}
+      const decoder=new TextDecoder('utf-8',{fatal:true});
+      const response=request.chunks.map(chunk=>decoder.decode(chunk,{stream:true})).join('')+decoder.decode();
+      retained+=request.size;
+      captures.push({url:request.details.url,method:request.details.method,status:200,tabId,epoch,response});
+    }catch{omit('decode');}
+    finally{request.chunks.length=0;onChange();}
+  }
   function status(key,code){
     const request=requests.get(key);
-    if(request){request.status=code;if(code!==200){omitted++;abandon(request);}}
+    if(request){
+      request.status=code;
+      if(code!==200){omit('http-status:'+code);abandon(request);}
+      else finalize(request);
+    }
   }
-  function error(key){const request=requests.get(key);if(request){omitted++;abandon(request);}}
+  function error(key){const request=requests.get(key);if(request){omit('network-error');abandon(request);}}
   function snapshot(rows,metadata){
     if(phase!=='observing'||requests.size||!captures.length)throw new Error('Observation is not ready');
     if(omitted)throw new Error('Some responses could not be captured. Restart observation or export visible messages.');
@@ -79,7 +90,7 @@ export function createSession({tabId,id,epoch=crypto.randomUUID(),onChange=()=>{
     for(const request of requests.values())abandon(request);
     captures.length=0;retained=0;onChange();
   }
-  return {tabId,id,tap,status,error,snapshot,stop,summary:()=>({phase,captures:captures.length,inflight:requests.size,omitted})};
+  return {tabId,id,tap,status,error,snapshot,stop,summary:()=>({phase,captures:captures.length,inflight:requests.size,omitted,lastFailure})};
 }
 export function visibleSnapshot({id,conversationId,title,rows,exportedAt}){
   if(!Array.isArray(rows)||!rows.length)throw new Error('No visible messages');

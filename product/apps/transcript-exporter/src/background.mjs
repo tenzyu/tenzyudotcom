@@ -10,6 +10,7 @@ function stop(){
 }
 browser.webRequest.onBeforeRequest.addListener(d=>{active?.tap(d,id=>browser.webRequest.filterResponseData(id));},spec,['blocking']);
 browser.webRequest.onHeadersReceived.addListener(d=>active?.status(d.requestId,d.statusCode),spec);
+browser.webRequest.onCompleted.addListener(d=>active?.status(d.requestId,d.statusCode),spec);
 browser.webRequest.onErrorOccurred.addListener(d=>active?.error(d.requestId),spec);
 browser.tabs.onRemoved.addListener(id=>{if(active?.tabId===id)stop();});
 browser.tabs.onUpdated.addListener((id,change)=>{

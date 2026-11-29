@@ -46,3 +46,16 @@ test('partial canonical projection never interprets archive HTML',()=>{
   assert.equal(snapshot.coverage.activePath,'partial');assert.equal(snapshot.messages.m0.createdAt,null);
   const html=snapshotHtml(snapshot);assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<img'));assert.ok(!html.includes('<script>'));
 });
+
+test('late HTTP status joins completed response without discarding bytes',()=>{
+  const h=setup();h.session.tap(h.details,()=>h.filter);
+  const bytes=Buffer.from(JSON.stringify(response));
+  h.filter.ondata({data:Uint8Array.from(bytes).buffer});h.filter.onstop();
+  assert.equal(h.session.summary().inflight,1);
+  assert.equal(h.session.summary().captures,0);
+  h.session.status('a',200);
+  assert.equal(h.session.summary().inflight,0);
+  assert.equal(h.session.summary().captures,1);
+  assert.deepEqual(Buffer.concat(h.writes),bytes);
+  assert.equal(h.session.snapshot([{id:messageId}],metadata).messages.m0.parts[0].text,'日本語');
+});
