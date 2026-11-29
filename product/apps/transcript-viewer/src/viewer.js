@@ -1,6 +1,6 @@
 const list=document.querySelector('#list'),detail=document.querySelector('#detail');
 const search=document.querySelector('#search'),status=document.querySelector('#status');
-let active=null,listSignature='',generation=0,refreshTimer;
+let active=null,listSignature='',generation=0,searchTimer;
 const element=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e;};
 async function json(url){
   const res=await fetch(url,{cache:'no-store'});
@@ -54,6 +54,6 @@ async function refresh(){
     }
   }catch(error){if(request===generation)status.textContent=error.message;}
 }
-async function poll(){await refresh();refreshTimer=setTimeout(poll,2000);}
-search.addEventListener('input',()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(poll,300);});
+async function poll(){await refresh();setTimeout(poll,2000);}
+search.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(refresh,300);});
 await poll();

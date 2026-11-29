@@ -19,7 +19,11 @@
   }
   function startTap(details){
     const session=active;
-    if(!session||details.tabId!==session.tabId||inflight.size>=MAX_INFLIGHT||session.captures.length>=MAX_CAPTURES)return;
+    if(!session||details.tabId!==session.tabId||details.frameId!==0||inflight.size>=MAX_INFLIGHT||session.captures.length>=MAX_CAPTURES)return;
+    for(const source of [details.documentUrl,details.originUrl]) {
+      if(!source)continue;
+      try{if(new URL(source).origin!=='https://chatgpt.com')return;}catch{return;}
+    }
     const route=session.adapter.matchRequest(details);
     if(route?.conversationId!==session.conversationId)return;
     let filter;
@@ -102,7 +106,7 @@
       const last=snapshot.messages[snapshot.activePath.at(-1)]?.providerId;
       if(!last||last!==state.rows.at(-1)?.id)throw new Error('Observed path does not match visible tail; refresh or export visible JSON.');
       const result=await save(snapshot,core,model);
-      endSession();
+      if(active===session)endSession();
       return result;
     })().catch(error=>({ok:false,error:error.message||String(error)}));
   });
