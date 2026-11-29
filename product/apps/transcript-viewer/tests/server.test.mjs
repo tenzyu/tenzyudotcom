@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {request} from 'node:http';
+import {writeSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
+import {startViewer} from '../src/server.mjs';
+const snapshot=(id,conversationId,title)=>({schemaVersion:1,id,source:{provider:'test',conversationId},title,createdAt:null,updatedAt:null,exportedAt:'2026-01-01T00:00:00.000Z',capture:{method:'visible-dom',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages:{m0:{providerId:'1',role:'user',createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text:'日本語 <script>unsafe</script>',language:null,availability:'inline'}]}},activePath:['m0'],revisions:[]});
+test('real loopback HTTP, on-demand load, directory updates and origin/host/path guards',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const first=await writeSnapshot(dir,snapshot('1','a','first'));
+  const server=await startViewer(dir);
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  assert.equal(server.address().address,'127.0.0.1');
+  const base='http://127.0.0.1:'+server.address().port;
+  const page=await fetch(base);
+  assert.equal(page.status,200);assert.ok(page.headers.get('content-security-policy').includes("default-src 'none'"));
+  const list=()=>fetch(base+'/api/list').then(r=>r.json());
+  assert.equal((await list()).groups.length,1);
+  const response=await fetch(base+'/api/snapshot?id='+first.digest);
+  assert.equal((await response.json()).title,'first');
+  await writeSnapshot(dir,snapshot('2','b','new'));
+  assert.equal((await list()).groups.length,2);
+  assert.equal((await fetch(base+'/api/snapshot?id=..%2Fetc%2Fpasswd')).status,404);
+  assert.equal((await fetch(base+'/api/list',{headers:{origin:'https://example.invalid'}})).status,403);
+  const hostStatus=await new Promise((resolve,reject)=>{
+    const req=request(base+'/api/list',{headers:{host:'evil.invalid'}},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.end();
+  });
+  assert.equal(hostStatus,403);
+});

@@ -1,0 +1,32 @@
+{
+  "name": "transcript-viewer",
+  "projectType": "application",
+  "sourceRoot": "product/apps/transcript-viewer/src",
+  "tags": [
+    "type:app",
+    "runtime:server"
+  ],
+  "implicitDependencies": [
+    "transcript-storage"
+  ],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node --test product/apps/transcript-viewer/tests/*.test.mjs"
+      }
+    },
+    "check": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "test"
+      ]
+    },
+    "verify": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "check"
+      ]
+    }
+  }
+}

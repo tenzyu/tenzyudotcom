@@ -1,0 +1,32 @@
+{
+  "name": "transcript-storage",
+  "projectType": "library",
+  "sourceRoot": "product/packages/transcript-storage/src",
+  "tags": [
+    "type:library",
+    "runtime:server"
+  ],
+  "implicitDependencies": [
+    "transcript-core"
+  ],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node --test product/packages/transcript-storage/tests/*.test.mjs"
+      }
+    },
+    "check": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "test"
+      ]
+    },
+    "verify": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "check"
+      ]
+    }
+  }
+}
