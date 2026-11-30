@@ -59,3 +59,24 @@ test('late HTTP status joins completed response without discarding bytes',()=>{
   assert.deepEqual(Buffer.concat(h.writes),bytes);
   assert.equal(h.session.snapshot([{id:messageId}],metadata).messages.m0.parts[0].text,'日本語');
 });
+
+test('history cursor follows real observed page boundaries',()=>{
+  const h=setup(),older=uuid(2);
+  assert.equal(h.session.historyCursor(),undefined);
+  function observe(details,body){
+    const filter={write(){},close(){},disconnect(){}};
+    assert.equal(h.session.tap(details,()=>filter),true);
+    h.session.status(details.requestId,200);
+    filter.ondata({data:Uint8Array.from(Buffer.from(JSON.stringify(body))).buffer});
+    filter.onstop();
+  }
+  observe(h.details,{...response,page_info:{...response.page_info,has_previous_page:true}});
+  assert.equal(h.session.historyCursor(),messageId);
+  observe({...h.details,requestId:'b',url:route+'/messages?before='+messageId},{
+    conversation_id:id,messages:[{...response.messages[0],id:older}],
+    page_info:{start_cursor:older,end_cursor:older,has_previous_page:false,has_next_page:true}});
+  assert.equal(h.session.historyCursor(),null);
+  const snap=h.session.snapshot([{id:messageId}],metadata);
+  assert.equal(snap.coverage.activePath,'observed-complete');
+  assert.deepEqual(snap.activePath.map(key=>snap.messages[key].providerId),[older,messageId]);
+});

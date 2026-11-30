@@ -13,11 +13,17 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 CID = "00000000-0000-4000-8000-000000000009"
 MID = "00000000-0000-4000-8000-000000000001"
+OLDER = "00000000-0000-4000-8000-000000000002"
 BODY = json.dumps({"conversation_id":CID,"title":"Fixture","current_node":MID,
     "create_time":1,"update_time":2,"messages":[{"id":MID,"author":{"role":"user"},"channel":None,
     "recipient":"all","content":{"content_type":"text","parts":["Synthetic 日本語"]},"metadata":{}}],
     "page_info":{"start_cursor":MID,"end_cursor":MID,"has_previous_page":False,"has_next_page":False}},
     ensure_ascii=False).encode()
+ROOT_PAGE=json.loads(BODY)
+ROOT_PAGE["page_info"]["has_previous_page"]=True
+OLDER_PAGE={"conversation_id":CID,"messages":[{**ROOT_PAGE["messages"][0],"id":OLDER,
+    "content":{"content_type":"text","parts":["Older message"]}}],
+    "page_info":{"start_cursor":OLDER,"end_cursor":OLDER,"has_previous_page":False,"has_next_page":True}}
 
 def until(fn, description, seconds=30):
     deadline=time.monotonic()+seconds
@@ -31,10 +37,34 @@ def main():
     class Fixture(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path.startswith("/backend-api/conversations/"):
-                body=BODY; mime="application/json"
+                if "/messages?" in self.path:body=json.dumps(OLDER_PAGE).encode()
+                elif "?num_turns=10" in self.path:body=json.dumps(ROOT_PAGE).encode()
+                else:body=BODY
+                mime="application/json"
+            elif "?auto=1" in self.path:
+                body=('''<title>Fixture</title><main style="height:200px;overflow:auto">
+                    <div style="height:400px"></div><div data-message-id="'''+MID+'''" data-message-author-role="user">Synthetic 日本語</div></main>
+                    <script>
+                    const main=document.querySelector('main');
+                    main.scrollTop=main.scrollHeight;
+                    let loading=false;
+                    fetch('/backend-api/conversations/'''+CID+'''?num_turns=10',{cache:'no-store'});
+                    main.addEventListener('scroll',async()=>{
+                      if(main.scrollTop!==0||loading)return;
+                      loading=true;
+                      const page=await fetch('/backend-api/conversations/'''+CID+'''/messages?before='''+MID+''',{cache:'no-store'}).then(r=>r.json());
+                      const older=document.createElement('div');
+                      older.dataset.messageId=page.messages[0].id;
+                      older.dataset.messageAuthorRole='user';
+                      older.textContent='Older message';
+                      main.prepend(older);
+                    });
+                    </script>''').encode()
+                mime="text/html; charset=utf-8"
             else:
                 body=('<title>Fixture</title><main><div data-message-id="'+MID+
-                    '" data-message-author-role="user">Synthetic 日本語</div></main>').encode()
+                    '" data-message-author-role="user">Synthetic 日本語</div></main>'
+                    '<script>fetch("/backend-api/conversations/'+CID+'",{cache:"no-store"});</script>').encode()
                 mime="text/html; charset=utf-8"
             self.send_response(200)
             self.send_header("Content-Type",mime)
@@ -79,10 +109,16 @@ def main():
                     ...JSON.parse(root.dataset.fixtureCommand),type:JSON.parse(root.dataset.fixtureCommand).action==='open'?'fixture-open':'fixture-command'
                   }));}catch(e){root.dataset.fixtureResponse=JSON.stringify({error:String(e)});}
                 });""")
-                z.writestr("fixture-popup.js", """browser.runtime.onMessage.addListener(m=>{
+                z.writestr("fixture-popup.js", """let acquisition;
+                browser.runtime.onMessage.addListener(m=>{
                   if(m?.type!=='fixture-ui')return false;
                   return (async()=>{
                     if(m.action==='ready')return {ok:true};
+                    if(m.action==='acquire-launch'){
+                      acquisition=browser.runtime.sendMessage({type:'transcript-action',action:'acquire',format:'json',tabId:m.tabId});
+                      return {ok:true};
+                    }
+                    if(m.action==='acquire-result')return acquisition??{ok:false,error:'No acquisition'};
                     if(m.action==='directory'){
                       await browser.storage.local.set({directory:m.directory});
                       return {ok:true};
@@ -144,6 +180,19 @@ def main():
                     snap=json.loads(observed[0].read_text())
                     assert snap["capture"]["method"]=="observed-network"
                     assert snap["messages"]["m0"]["parts"][0]["text"]=="Synthetic 日本語"
+                    request("POST",session+"/url",{"url":origin+"/c/"+CID+"?auto=1"})
+                    until(lambda:js("return document.querySelectorAll('.transcript-export-controls button').length===2"),"auto fixture ready")
+                    before=set(downloads.rglob("*.json"))
+                    js("document.documentElement.dataset.fixtureBeforeReload='yes';document.documentElement.dataset.fixtureCommand=JSON.stringify({action:'acquire-launch'});document.dispatchEvent(new Event('fixture-command'));")
+                    until(lambda:js("return !document.documentElement.dataset.fixtureBeforeReload && document.querySelectorAll('.transcript-export-controls button').length>=2"),"automatic reload")
+                    result=command("acquire-result")
+                    assert result.get("ok"),result
+                    assert result["coverage"]["activePath"]=="observed-complete",result
+                    auto=until(lambda:[p for p in downloads.rglob("*.json") if p not in before],"automatic history download")
+                    snapshot=json.loads(auto[0].read_text())
+                    assert [snapshot["messages"][key]["providerId"] for key in snapshot["activePath"]]==[OLDER,MID],snapshot
+                    request("POST",session+"/url",{"url":origin+"/c/"+CID})
+                    until(lambda:js("return document.querySelectorAll('.transcript-export-controls button').length===2"),"native fixture ready")
                     assert command("directory",directory=str(native)).get("ok")
                     started=command("start");assert started.get("ok"),started
                     data=request("POST",session+"/execute/async",{"script":"const done=arguments[arguments.length-1];fetch(arguments[0],{cache:'no-store'}).then(r=>r.text()).then(done,e=>done(String(e)));","args":[origin+"/backend-api/conversations/"+CID]})
@@ -153,7 +202,7 @@ def main():
                     assert result.get("ok"),result
                     saved=until(lambda:list(native.glob("*.json")),"native snapshot")
                     assert json.loads(saved[0].read_text())["capture"]["method"]=="observed-network"
-                    print(json.dumps({"firefox":created["capabilities"].get("browserVersion"),"visibleJson":"pass","derivedHtml":"pass","observedNetwork":"pass","nativeMessaging":"pass"}))
+                    print(json.dumps({"firefox":created["capabilities"].get("browserVersion"),"visibleJson":"pass","derivedHtml":"pass","observedNetwork":"pass","automaticHistory":"pass","nativeMessaging":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1000:]);raise
                 finally:

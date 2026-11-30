@@ -3,6 +3,7 @@ const status=document.querySelector('#status'),directory=document.querySelector(
 const [tab]=await browser.tabs.query({active:true,currentWindow:true});
 async function action(name,format){
   try{
+    if(name==='acquire')status.textContent='Acquiring history…';
     const result=await browser.runtime.sendMessage({type:'transcript-action',tabId:tab?.id,action:name,format});
     if(!result?.ok)throw new Error(result?.error??'Unknown error');
     if(name==='status')status.textContent=result.observation?

@@ -12,7 +12,9 @@ Open Firefox's `about:debugging#/runtime/this-firefox` and load `product/apps/tr
 
 ## Export
 
-Open a ChatGPT conversation. In the popup, start observation, refresh the tab, and scroll to load earlier history or select historical versions. Export observed JSON. Observation is limited to one tab, ten minutes, and 32 MiB of captured response bytes. It ends on export, discard, or navigation away. It does not prove freshness. To export only rendered messages, use the visible export action or the per-message buttons. Visible coverage is partial.
+Open a ChatGPT conversation and select **Acquire & export history (JSON)** or HTML. The exporter reuses an active observation when possible; otherwise it starts observation and reloads the conversation. It scrolls through older pages only until the observed cursor chain reaches its beginning, then exports. A stalled, cancelled or incomplete acquisition fails without saving a misleading complete snapshot. Finish generation and clear drafts before an automatic reload. To acquire revisions, use manual observation and the page's version controls. Automatic revision discovery is not implemented.
+
+Manual observation remains available: start observation, refresh the tab, and scroll to load earlier history or select historical versions. Export observed JSON. Observation is limited to one tab, ten minutes, and 32 MiB of captured response bytes. It ends on export, discard, or navigation away. It does not prove freshness. To export only rendered messages, use the visible export action or the per-message buttons. Visible coverage is partial.
 
 JSON and HTML default to `Downloads/Transcripts`. For atomic JSON storage at an absolute local path, register the new Native Messaging host:
 

@@ -61,7 +61,7 @@ export function createSession({tabId,id,epoch=crypto.randomUUID(),onChange=()=>{
     try{
       if(phase!=='observing'||request.status!==200){omit('response-status');return;}
       const decoder=new TextDecoder('utf-8',{fatal:true});
-      const response=request.chunks.map(chunk=>decoder.decode(chunk,{stream:true})).join('')+decoder.decode();
+      const response=JSON.parse(request.chunks.map(chunk=>decoder.decode(chunk,{stream:true})).join('')+decoder.decode());
       retained+=request.size;
       captures.push({url:request.details.url,method:request.details.method,status:200,tabId,epoch,response});
     }catch{omit('decode');}
@@ -76,6 +76,26 @@ export function createSession({tabId,id,epoch=crypto.randomUUID(),onChange=()=>{
     }
   }
   function error(key){const request=requests.get(key);if(request){omit('network-error');abandon(request);}}
+  function historyCursor(){
+    const pages=new Map();
+    for(const capture of captures){
+      const request=matchRequest(capture);
+      if(request.kind!=='revision')pages.set(request.cursor,capture.response.page_info);
+    }
+    if(!pages.has(null))return undefined;
+    let cursor=null;
+    const seen=new Set();
+    while(pages.has(cursor)){
+      if(seen.has(cursor))throw new Error('History cursor cycle');
+      seen.add(cursor);
+      const info=pages.get(cursor);
+      if(typeof info?.has_previous_page!=='boolean')throw new Error('Invalid history page');
+      if(!info.has_previous_page)return null;
+      if(typeof info.start_cursor!=='string'||!info.start_cursor)throw new Error('Missing history cursor');
+      cursor=info.start_cursor;
+    }
+    return cursor;
+  }
   function snapshot(rows,metadata){
     if(phase!=='observing'||requests.size||!captures.length)throw new Error('Observation is not ready');
     if(omitted)throw new Error('Some responses could not be captured. Restart observation or export visible messages.');
@@ -90,7 +110,7 @@ export function createSession({tabId,id,epoch=crypto.randomUUID(),onChange=()=>{
     for(const request of requests.values())abandon(request);
     captures.length=0;retained=0;onChange();
   }
-  return {tabId,id,tap,status,error,snapshot,stop,summary:()=>({phase,captures:captures.length,inflight:requests.size,omitted,lastFailure})};
+  return {tabId,id,tap,status,error,historyCursor,snapshot,stop,summary:()=>({phase,captures:captures.length,inflight:requests.size,omitted,lastFailure})};
 }
 export function visibleSnapshot({id,conversationId,title,rows,exportedAt}){
   if(!Array.isArray(rows)||!rows.length)throw new Error('No visible messages');
