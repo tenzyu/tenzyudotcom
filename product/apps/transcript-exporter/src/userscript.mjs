@@ -2,11 +2,12 @@ import {state,visibleNodes,acquisitionScroll,generationActive} from './dom.mjs';
 import {createOutbox} from './archive-outbox.mjs';
 import {createAutoArchive} from './auto-archive.mjs';
 import {acquireHistory} from './acquire.mjs';
-import {CAPTURE_EVENT} from './page-observer.mjs';
+import {CAPTURE_EVENT,READY_EVENT} from './page-observer.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
-  let status='Waiting for conversation',timer,writing=false,dirty=false,pagination=null,interaction=0;
+  let acquisition='Waiting for conversation',delivery='No delivery attempted',timer,writing=false,dirty=false,pagination=null,interaction=0;
+  let tapReady=false,received=0,queued=0,acknowledged=0,attempts=0,lastError='None';
   const outbox=createOutbox({
     get:(key,fallback)=>GM.getValue(key,fallback),set:(key,value)=>GM.setValue(key,value),
     remove:key=>GM.deleteValue(key),keys:()=>GM.listValues(),
@@ -27,21 +28,34 @@ if(!GM_info.isIncognito){
     }
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
-  const flush=()=>outbox.flush().then(()=>{status='Archive synchronized';},error=>{status=error.message;});
+  let flushing=null;
+  const flush=()=>{
+    if(flushing){void outbox.flush().catch(()=>{});return flushing;}
+    flushing=outbox.flush().then(count=>{
+      acknowledged+=count;
+      if(count)delivery='Receiver acknowledged '+count+' snapshot(s)';
+    },error=>{delivery=String(error.message??error);}).finally(()=>{flushing=null;});
+    return flushing;
+  };
   function schedule(){
-    dirty=true;clearTimeout(timer);
-    timer=setTimeout(reconcile,900);
+    dirty=true;
+    if(timer===undefined)timer=setTimeout(()=>{
+      timer=undefined;void reconcile();
+    },900);
   }
   async function reconcile(){
     if(writing)return;
     writing=true;
     try{
       dirty=false;
-      if(!archive.route()||!visibleNodes().length)return;
-      if(generationActive()){schedule();return;}
+      attempts++;
+      if(!archive.route()){acquisition='Unsupported or non-conversation URL';return;}
+      if(!visibleNodes().length){acquisition='No visible message nodes';return;}
+      if(generationActive()){acquisition='Waiting for generation to finish';schedule();return;}
       {
         const result=await archive.reconcile();
-        if(result){status='Queued '+result.coverage;void flush();}
+        if(result){queued++;acquisition='Queued '+result.coverage;void flush();}
+        else acquisition='No new snapshot (unchanged or navigation pending)';
         const session=archive.route();
         if(!session||pagination===session||interaction||document.visibilityState!=='visible')return;
         let cursor;
@@ -53,17 +67,20 @@ if(!GM_info.isIncognito){
         void acquireHistory({
           session:{historyCursor:()=>archive.cursor(),summary:()=>({inflight:0,omitted:0})},
           check,scroll:direction=>acquisitionScroll(direction),readDom:()=>state(null,true)
-        }).then(schedule,error=>{status=error.message;});
+        }).then(schedule,error=>{lastError=String(error.message??error);});
       }
-    }catch(error){status=String(error.message??error);}
+    }catch(error){lastError=String(error.message??error);acquisition='Capture failed';}
     finally{writing=false;if(dirty)schedule();}
   }
   document.addEventListener(CAPTURE_EVENT,event=>{
     if(typeof event.detail!=='string'||event.detail.length>48*1024*1024)return;
-    try{if(archive.receive(JSON.parse(event.detail)))schedule();}catch{}
+    try{if(archive.receive(JSON.parse(event.detail))){received++;schedule();}}catch(error){lastError=String(error.message??error);}
   });
-  try{GM_addElement('script',{textContent:__TRANSCRIPT_PAGE_TAP__})?.remove();}
-  catch{status='Network observation unavailable; visible DOM capture only';}
+  document.addEventListener(READY_EVENT,()=>{tapReady=true;},{once:true});
+  try{
+    Promise.resolve(GM_addElement('script',{textContent:__TRANSCRIPT_PAGE_TAP__}))
+      .then(node=>node?.remove()).catch(error=>{lastError='Page tap: '+String(error.message??error);});
+  }catch(error){lastError='Page tap: '+String(error.message??error);}
   for(const name of ['pointerdown','keydown','wheel','touchstart'])document.addEventListener(name,event=>{
     if(event.isTrusted)interaction++;
   },{capture:true,passive:true});
@@ -77,7 +94,7 @@ if(!GM_info.isIncognito){
         n.matches('[data-message-id],[data-testid="stop-button"]')||n.querySelector('[data-message-id],[data-testid="stop-button"]')));
     }))schedule();
   });
-  observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-message-id','data-message-author-role','data-testid']});
+  observer.observe(document,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-message-id','data-message-author-role','data-testid']});
   window.addEventListener('popstate',schedule);
   window.addEventListener('pageshow',schedule);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){schedule();void flush();}});
@@ -87,8 +104,31 @@ if(!GM_info.isIncognito){
     if(!/^[a-f0-9]{64}$/.test(token.trim()))return alert('Invalid receiver token');
     await GM.setValue('receiver-token',token.trim());await flush();schedule();
   });
-  GM_registerMenuCommand('Transcript archive status',async()=>alert(status+'\nPending snapshots: '+await outbox.count()));
+  GM_registerMenuCommand('Transcript archive status',async()=>{
+    const route=archive.route();
+    const pending=await outbox.count();
+    alert([
+      'Transcript Archive 0.2.1',
+      'Conversation route: '+(route?'recognized':'not recognized'),
+      'Message ID nodes: '+document.querySelectorAll('[data-message-id]').length,
+      'Author role nodes: '+document.querySelectorAll('[data-message-author-role]').length,
+      'Combined nodes: '+document.querySelectorAll('[data-message-id][data-message-author-role]').length,
+      'Visible messages: '+visibleNodes().length,
+      'Generation active: '+generationActive(),
+      'Network tap ready: '+tapReady,
+      'Observed responses: '+received,
+      'Capture attempts: '+attempts,
+      'Acquisition: '+acquisition,
+      'Queued this page: '+queued,
+      'Pending snapshots: '+pending,
+      'Acknowledged this page: '+acknowledged,
+      'Delivery: '+delivery,
+      'Last error: '+lastError
+    ].join('\n'));
+  });
   GM_registerMenuCommand('Retry pending snapshots',()=>{void flush();schedule();});
   setInterval(()=>{void flush();},30000);
+  // Recovery when a framework changes visibility without a watched DOM mutation.
+  setInterval(()=>{if(!queued&&document.visibilityState==='visible')schedule();},5000);
   schedule();void flush();
 }

@@ -2,6 +2,7 @@ import {matchRequest} from '../../../packages/transcript-core/src/chatgpt.mjs';
 import {conversationId} from './capture.mjs';
 
 export const CAPTURE_EVENT='tenzyu:transcript-response:v1';
+export const READY_EVENT='tenzyu:transcript-tap-ready:v1';
 const MAX=20*1024*1024;
 async function boundedText(response){
   const reader=response.body?.getReader();

@@ -76,3 +76,22 @@ test('enqueue during an in-flight flush is drained without a timer tick',async()
   await Promise.all([flush,again]);
   assert.equal(sent.length,2);assert.equal(await outbox.count(),0);
 });
+
+test('plain, Project and custom GPT conversation URLs share identity; unrelated routes are rejected',async()=>{
+  const {conversationId}=await import('../src/capture.mjs');
+  for(const path of ['/c/'+cid,'/g/g-p-123456-project/c/'+cid,'/g/g-custom-GPT/c/'+cid])
+    assert.equal(conversationId('https://chatgpt.com'+path),cid);
+  for(const url of ['https://evil.invalid/c/'+cid,'https://chatgpt.com/share/'+cid,'https://chatgpt.com/g/g-123','https://chatgpt.com/foo/c/'+cid])
+    assert.equal(conversationId(url),null);
+});
+test('empty outbox reports zero acknowledgements; only a real receipt counts',async()=>{
+  const f=fixture();await f.archive.reconcile();
+  const storage=new Map();
+  const outbox=createOutbox({get:async(k,d)=>storage.get(k)??d,set:async(k,v)=>storage.set(k,v),
+    remove:async k=>storage.delete(k),keys:async()=>[...storage.keys()],
+    deliver:async body=>({ok:true,digest:await semanticDigest(JSON.parse(body))})});
+  assert.equal(await outbox.flush(),0);
+  await outbox.enqueue(f.saved[0]);
+  assert.equal(await outbox.flush(),1);
+  assert.equal(await outbox.flush(),0);
+});

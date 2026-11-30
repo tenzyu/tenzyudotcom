@@ -18,18 +18,22 @@ export function createOutbox({get,set,remove,keys,deliver}){
     return digest;
   }
   async function drain(){
+    let acknowledged=0;
     for(const {key,match} of await entries()){
       const body=await get(key,null);
       if(body===null)continue;
       const receipt=await deliver(body);
       if(receipt?.digest!==match[1]||receipt.ok!==true)throw new Error('Archive receipt mismatch');
-      await remove(key);
+      await remove(key);acknowledged++;
     }
+    return acknowledged;
   }
   function flush(){
     requested=true;
     if(!draining)draining=(async()=>{
-      do{requested=false;await drain();}while(requested);
+      let acknowledged=0;
+      do{requested=false;acknowledged+=await drain();}while(requested);
+      return acknowledged;
     })().finally(()=>{draining=null;});
     return draining;
   }

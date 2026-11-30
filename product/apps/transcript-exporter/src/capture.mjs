@@ -6,7 +6,7 @@ export const conversationId=url=>{
   try{
     const u=new URL(url);
     if(u.origin!==origin)return null;
-    return /^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/.exec(u.pathname)?.[1]??null;
+    return /^(?:\/g\/[A-Za-z0-9_-]+)?\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/.exec(u.pathname)?.[1]??null;
   }catch{return null;}
 };
 const MAX_TOTAL=32*1024*1024,MAX_RESPONSE=20*1024*1024,MAX_REQUESTS=128;

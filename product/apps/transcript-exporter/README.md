@@ -54,3 +54,6 @@ Start the independent viewer:
     bun nx run transcript-exporter:verify
 
 The Node tests cover request scope, byte forwarding, partial projection, and native protocol to filesystem. Browser integration and authenticated ChatGPT capture must pass separately. Image/file bytes, complete citations, and rich rendering are not yet implemented. Never put real archives in a public Git checkout.
+
+### Troubleshooting zero captures
+The **Transcript archive status** menu reports route recognition, DOM node counts, generation state, page tap handshake, capture attempts, queued snapshots, and actual acknowledged writes independently. Zero pending entries alone is not evidence of a successful capture. Rebuild and replace the installed userscript when updating; pairing settings are preserved under the same name and namespace. No transcript content or receiver token appears in the status report.

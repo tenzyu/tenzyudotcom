@@ -17,7 +17,7 @@ if(!user.success)throw new Error(user.logs.map(String).join('\n'));
 const metadata=`// ==UserScript==
 // @name Transcript Archive
 // @namespace tenzyu.com
-// @version 0.2.0
+// @version 0.2.1
 // @description Archive viewed ChatGPT conversations locally
 // @match https://chatgpt.com/*
 // @run-at document-start
