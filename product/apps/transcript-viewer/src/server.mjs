@@ -1,13 +1,19 @@
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
-import {scanArchive,loadSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
+import {createArchiveScanner,loadSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
 const js=await readFile(new URL('./viewer.js',import.meta.url),'utf8');
 const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
 export async function startViewer(directory,port=0){
-  let current,scan;
-  const reconcile=()=>scan??=(scanArchive(directory).then(index=>{current=index;return index;}).finally(()=>{scan=null;}));
+  let current,tail=Promise.resolve();
+  const scanner=createArchiveScanner(directory),scans=new Map();
+  const reconcile=(query='')=>{
+    if(scans.has(query))return scans.get(query);
+    const result=tail.then(()=>scanner(query)).then(index=>{current=index;return index;}).finally(()=>scans.delete(query));
+    scans.set(query,result);tail=result.catch(()=>{});
+    return result;
+  };
   const server=createServer(async(req,res)=>{
     const host='127.0.0.1:'+server.address().port;
     const send=(code,type,data)=>{
@@ -28,8 +34,7 @@ export async function startViewer(directory,port=0){
       if(url.pathname==='/api/list'){
         const query=url.searchParams.get('q')??'';
         if(query.length>256)return send(400,'text/plain','Query too long');
-        const index=query?await scanArchive(directory,query):await reconcile();
-        if(query)current=index;
+        const index=await reconcile(query);
         return send(200,'application/json',JSON.stringify({groups:index.groups,invalidFiles:index.invalidFiles}));
       }
       if(url.pathname==='/api/snapshot'){

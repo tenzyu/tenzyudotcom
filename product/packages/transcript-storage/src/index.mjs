@@ -37,18 +37,31 @@ export async function writeSnapshot(directory,snapshot){
   await mkdir(directory,{recursive:true,mode:0o700});
   const root=await realpath(directory),digest=await semanticDigest(snapshot);
   const target=join(root,digest+'.json'),temp=join(root,'.'+randomUUID()+'.tmp');
+  async function syncDirectory(){
+    const dir=await open(root,'r');
+    try{await dir.sync();}finally{await dir.close();}
+  }
+  async function existing(){
+    try{await lstat(target);}catch(error){if(error.code==='ENOENT')return null;throw error;}
+    const old=await readSnapshot(root,target);
+    if(await semanticDigest(old)!==digest)throw new Error('Existing digest filename has different contents');
+    // A concurrent writer may have linked the file but not yet synced the directory.
+    await syncDirectory();
+    return {path:target,digest,created:false};
+  }
+  const duplicate=await existing();
+  if(duplicate)return duplicate;
   const file=await open(temp,'wx',0o600);
   try{
     try{await file.writeFile(bytes);await file.sync();}finally{await file.close();}
     try{await link(temp,target);}
     catch(error){
       if(error.code!=='EEXIST')throw error;
-      const existing=await readSnapshot(root,target);
-      if(await semanticDigest(existing)!==digest)throw new Error('Existing digest filename has different contents');
-      return {path:target,digest,created:false};
+      const duplicate=await existing();
+      if(!duplicate)throw new Error('Archive changed during write');
+      return duplicate;
     }
-    const dir=await open(root,'r');
-    try{await dir.sync();}finally{await dir.close();}
+    await syncDirectory();
     return {path:target,digest,created:true};
   }finally{await unlink(temp).catch(()=>{});}
 }
@@ -64,32 +77,61 @@ async function* walk(root,directory,onError){
   }catch{onError();}
 }
 const orderTime=s=>s.updatedAt??s.createdAt??s.exportedAt;
-export async function scanArchive(directory,query=''){
-  const root=await realpath(directory),byDigest=new Map();
-  let invalidFiles=0;
-  const needle=query.toLowerCase();
-  for await(const path of walk(root,root,()=>invalidFiles++)){
-    try{
-      const s=await readSnapshot(root,path),digest=await semanticDigest(s),old=byDigest.get(digest);
-      if(old&&(Date.parse(old.exportedAt)>Date.parse(s.exportedAt)||
-        old.exportedAt===s.exportedAt&&old.path<=path))continue;
-      const match=!needle||s.title.toLowerCase().includes(needle)||
-        Object.values(s.messages).some(m=>m.parts.some(p=>p.text.toLowerCase().includes(needle)));
-      byDigest.set(digest,{digest,path,source:s.source,title:s.title,createdAt:s.createdAt,
-        updatedAt:s.updatedAt,exportedAt:s.exportedAt,coverage:s.coverage,match});
-    }catch{invalidFiles++;}
+const fingerprint=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
+
+// Rebuildable materialized view. Reconcile file identity without rereading unchanged JSON.
+export function createArchiveScanner(directory,{maxTextBytes=64*1024*1024}={}){
+  const cache=new Map();
+  let textBytes=0,previousRoot=null;
+  function forget(path){
+    const old=cache.get(path);
+    if(old){textBytes-=old.textBytes;cache.delete(path);}
   }
-  const groups=new Map(),sorted=[...byDigest.values()].sort((a,b)=>Date.parse(orderTime(b))-Date.parse(orderTime(a))||a.digest.localeCompare(b.digest));
-  for(const entry of sorted){
-    if(!entry.match)continue;
-    const key=JSON.stringify([entry.source.provider,entry.source.conversationId]);
-    if(!groups.has(key))groups.set(key,{source:entry.source,snapshots:[]});
-    const {path,match,...summary}=entry;
-    groups.get(key).snapshots.push({...summary,sortTime:orderTime(entry),
-      sortSource:entry.updatedAt?'updatedAt':entry.createdAt?'createdAt':'exportedAt'});
-  }
-  return {root,byDigest,groups:[...groups.values()],invalidFiles};
+  return async function scan(query=''){
+    const root=await realpath(directory),byDigest=new Map(),seen=new Set();
+    if(root!==previousRoot){cache.clear();textBytes=0;previousRoot=root;}
+    let invalidFiles=0;
+    const needle=query.toLowerCase();
+    for await(const path of walk(root,root,()=>invalidFiles++)){
+      seen.add(path);
+      try{
+        const stat=await lstat(path,{bigint:true});
+        if(!stat.isFile()||stat.isSymbolicLink())throw new Error('Invalid archive file');
+        const key=fingerprint(stat);
+        let entry=cache.get(path),match;
+        if(!entry||entry.fingerprint!==key||needle&&entry.texts===null){
+          const snapshot=await readSnapshot(root,path),digest=await semanticDigest(snapshot);
+          if(fingerprint(await lstat(path,{bigint:true}))!==key)throw new Error('Archive changed during indexing');
+          const texts=[snapshot.title.toLowerCase(),...Object.values(snapshot.messages).flatMap(m=>m.parts.map(p=>p.text.toLowerCase()))];
+          const bytes=texts.reduce((n,text)=>n+text.length*2,0);
+          const summary={digest,path,source:snapshot.source,title:snapshot.title,createdAt:snapshot.createdAt,
+            updatedAt:snapshot.updatedAt,exportedAt:snapshot.exportedAt,coverage:snapshot.coverage};
+          forget(path);
+          const retain=textBytes+bytes<=maxTextBytes;
+          entry={fingerprint:key,summary,texts:retain?texts:null,textBytes:retain?bytes:0};
+          cache.set(path,entry);textBytes+=entry.textBytes;
+          match=!needle||texts.some(text=>text.includes(needle));
+        }else match=!needle||entry.texts.some(text=>text.includes(needle));
+        const {summary}=entry,old=byDigest.get(summary.digest);
+        if(old&&(Date.parse(old.exportedAt)>Date.parse(summary.exportedAt)||
+          old.exportedAt===summary.exportedAt&&old.path<=path))continue;
+        byDigest.set(summary.digest,{...summary,match});
+      }catch{forget(path);invalidFiles++;}
+    }
+    for(const path of cache.keys())if(!seen.has(path))forget(path);
+    const groups=new Map(),sorted=[...byDigest.values()].sort((a,b)=>Date.parse(orderTime(b))-Date.parse(orderTime(a))||a.digest.localeCompare(b.digest));
+    for(const entry of sorted){
+      if(!entry.match)continue;
+      const key=JSON.stringify([entry.source.provider,entry.source.conversationId]);
+      if(!groups.has(key))groups.set(key,{source:entry.source,snapshots:[]});
+      const {path,match,...summary}=entry;
+      groups.get(key).snapshots.push({...summary,sortTime:orderTime(entry),
+        sortSource:entry.updatedAt?'updatedAt':entry.createdAt?'createdAt':'exportedAt'});
+    }
+    return {root,byDigest,groups:[...groups.values()],invalidFiles};
+  };
 }
+export const scanArchive=(directory,query='')=>createArchiveScanner(directory)(query);
 export async function loadSnapshot(index,digest){
   if(!/^[a-f0-9]{64}$/.test(digest))return null;
   const entry=index.byDigest.get(digest);
