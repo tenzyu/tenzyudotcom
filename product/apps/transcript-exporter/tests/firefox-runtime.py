@@ -36,7 +36,9 @@ def until(fn, description, seconds=30):
 def main():
     class Fixture(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.startswith("/backend-api/conversations/"):
+            if self.path=="/fixture-userscript.js":
+                body=self.user_script.encode();mime="text/javascript; charset=utf-8"
+            elif self.path.startswith("/backend-api/conversations/"):
                 if "/messages?" in self.path:body=json.dumps(OLDER_PAGE).encode()
                 elif "?num_turns=10" in self.path:body=json.dumps(ROOT_PAGE).encode()
                 else:body=BODY
@@ -60,6 +62,8 @@ def main():
                       main.prepend(older);
                     });
                     </script>''').encode()
+                if "userscript=1" in self.path:
+                    body=body.replace(b'<script>',b'<script src="/fixture-userscript.js"></script><script>',1)
                 mime="text/html; charset=utf-8"
             else:
                 body=('<title>Fixture</title><main><div data-message-id="'+MID+
@@ -204,15 +208,14 @@ def main():
                     assert json.loads(saved[0].read_text())["capture"]["method"]=="observed-network"
                     # Exercise the actual userscript bundle and DOM/network observer with
                     # a synthetic manager API. Receiver HTTP is separately tested by Node.
-                    request("POST",session+"/url",{"url":origin+"/c/"+CID})
-                    until(lambda:js("return document.querySelectorAll('.transcript-export-controls button').length===2"),"userscript fixture ready")
                     user=(ROOT/"dist/transcript-exporter.user.js").read_text().replace("https://chatgpt.com",origin)
                     shim="""
                     window.fixtureArchive={sent:[],store:new Map([['receiver-token','a'.repeat(64)]])};
                     const archive=window.fixtureArchive;
                     window.GM_info={isIncognito:false};
                     window.GM={getValue:async(k,d)=>archive.store.get(k)??d,setValue:async(k,v)=>archive.store.set(k,v),
-                      deleteValue:async k=>archive.store.delete(k),listValues:async()=>[...archive.store.keys()]};
+                      deleteValue:async k=>{archive.store.delete(k);document.documentElement.dataset.pendingCount=String([...archive.store.keys()].filter(k=>k.startsWith('pending:')).length);},
+                      listValues:async()=>[...archive.store.keys()]};
                     window.GM_registerMenuCommand=()=>{};
                     window.GM_addElement=(tag,attrs)=>{const el=document.createElement(tag);Object.assign(el,attrs);document.head.append(el);return el;};
                     const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?
@@ -221,24 +224,28 @@ def main():
                       const snapshot=JSON.parse(opts.data),{id,exportedAt,...payload}=snapshot;
                       const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable(payload)));
                       const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
-                      archive.sent.push(snapshot);opts.onload({status:200,responseText:JSON.stringify({ok:true,digest})});
+                      archive.sent.push(snapshot);
+                      document.documentElement.dataset.archiveSent=JSON.stringify(archive.sent);
+                      opts.onload({status:200,responseText:JSON.stringify({ok:true,digest})});
                     };
                     """
-                    js(shim+"\\n"+user)
-                    data=request("POST",session+"/execute/async",{"script":"const done=arguments[arguments.length-1];fetch(arguments[0],{cache:'no-store'}).then(r=>r.text()).then(done,e=>done(String(e)));","args":[origin+"/backend-api/conversations/"+CID]})
-                    assert data==BODY.decode()
-                    until(lambda:js("return window.fixtureArchive.sent.length===1"),"automatic userscript capture")
-                    first=js("return window.fixtureArchive.sent[0]")
-                    assert first["coverage"]["activePath"]=="observed-complete",first
-                    js("document.querySelector('[data-message-id]').append(' updated')")
-                    until(lambda:js("return window.fixtureArchive.sent.length===2"),"automatic update")
-                    second=js("return window.fixtureArchive.sent[1]")
-                    assert "updated" in second["messages"]["m0"]["parts"][0]["text"],second
+                    Fixture.user_script=shim+"\n"+user
+                    request("POST",session+"/url",{"url":origin+"/c/"+CID+"?auto=1&userscript=1"})
+                    def archived():
+                        return json.loads(js("return document.documentElement.dataset.archiveSent || '[]'"))
+                    complete=until(lambda:next((s for s in archived() if s["coverage"]["activePath"]=="observed-complete"),None),"automatic userscript pagination")
+                    assert [complete["messages"][key]["providerId"] for key in complete["activePath"]]==[OLDER,MID],complete
+                    before=len(archived())
+                    js("document.querySelector('[data-message-id=\""+MID+"\"]').append(' updated')")
+                    until(lambda:len(archived())>before,"automatic update")
+                    second=archived()[-1]
+                    assert any("updated" in part["text"] for m in second["messages"].values() for part in m["parts"]),second
                     assert second["coverage"]["activePath"]=="partial",second
+                    count=len(archived())
                     js("document.querySelector('[data-message-id]').append(document.createElement('span'))")
                     time.sleep(1.2)
-                    assert js("return window.fixtureArchive.sent.length") == 2
-                    until(lambda:js("return [...window.fixtureArchive.store.keys()].filter(k=>k.startsWith('pending:')).length===0"),"outbox acknowledgement")
+                    assert len(archived())==count
+                    until(lambda:js("return document.documentElement.dataset.pendingCount==='0'"),"outbox acknowledgement")
                     print(json.dumps({"firefox":created["capabilities"].get("browserVersion"),"visibleJson":"pass","derivedHtml":"pass","observedNetwork":"pass","automaticHistory":"pass","nativeMessaging":"pass","userscriptFixture":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1000:]);raise
