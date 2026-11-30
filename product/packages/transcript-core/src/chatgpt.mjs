@@ -39,7 +39,7 @@ export function matchRequest({url,method}) {
 const part=(kind,text='',language=null,availability='inline')=>({kind,text,language,availability});
 function visibleMessage(raw) {
   const role=raw.author?.role, meta=raw.metadata??{}, content=raw.content;
-  if(meta.is_visually_hidden_from_conversation===true||
+  if(meta.is_visually_hidden_from_conversation===true||raw.channel==='analysis'||raw.channel==='system'||
     ['user_editable_context','model_editable_context','thoughts','reasoning_recap'].includes(content?.content_type))return null;
   const recipient=raw.recipient;
   const toolCall=role==='assistant'&&typeof recipient==='string'&&recipient!=='all'&&
@@ -50,11 +50,13 @@ function visibleMessage(raw) {
     (role==='user'&&raw.channel==null||role==='assistant'&&raw.channel==='final')))return null;
   const parts=[];
   if(toolCall||toolResult){
-    const texts=typeof content?.text==='string'?[content.text]:Array.isArray(content?.parts)?content.parts.filter(p=>typeof p==='string'):[];
+    const texts=typeof content?.text==='string'?[content.text]:Array.isArray(content?.parts)?content.parts.filter(p=>typeof p==='string'):
+      content?.content_type==='tether_browsing_display'?[content.result,content.summary].filter(t=>typeof t==='string'&&t.length):[];
+    const omitted=texts.length===0||Array.isArray(content?.parts)&&texts.length!==content.parts.length;
     const tool=toolCall?recipient:typeof raw.author?.name==='string'?raw.author.name:'';
     const kind=toolCall?'tool-call':'tool-result';
     parts.push(part(kind,JSON.stringify({tool,contentType:content?.content_type??null,
-      text:texts.join('\n'),omitted:texts.length===0}),typeof content?.language==='string'?content.language:null,texts.length?'inline':'unavailable'));
+      text:texts.join('\n'),omitted}),typeof content?.language==='string'?content.language:null,texts.length?'inline':'unavailable'));
   }else
   if(['text','multimodal_text'].includes(content?.content_type)&&Array.isArray(content.parts)){
     for(const p of content.parts){

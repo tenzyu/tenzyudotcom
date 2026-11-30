@@ -22,7 +22,7 @@ const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
 export async function startViewer(directory,port=0){
   const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
-  let current,tail=Promise.resolve();
+  let current,tail=Promise.resolve(),cached=null;
   const scanner=createArchiveScanner(directory),scans=new Map();
   const reconcile=(query='')=>{
     if(scans.has(query))return scans.get(query);
@@ -74,13 +74,21 @@ export async function startViewer(directory,port=0){
         const index=await reconcile();
         const group=index.groups.find(g=>g.source.provider===provider&&g.source.conversationId===id);
         if(!group)return send(404,'text/plain','Not found');
+        const signature=group.snapshots.map(s=>s.digest).join(':');
+        const cacheKey=JSON.stringify([provider,id,signature]);
+        if(cached?.key===cacheKey)return send(200,'application/json',cached.body);
         const observations=[];
+        let bytes=0;
         for(const {digest} of group.snapshots){
           const archive=await loadArchive(index,digest);
           if(!archive)throw new Error('Archive changed');
+          bytes+=archive.bytes.length;
+          if(bytes>128*1024*1024)return send(413,'text/plain','Conversation exceeds merge budget; select an original archive');
           observations.push({digest,snapshot:archive.snapshot});
         }
-        return send(200,'application/json',JSON.stringify(mergeConversation(observations)));
+        const body=JSON.stringify(mergeConversation(observations));
+        cached=Buffer.byteLength(body)<=32*1024*1024?{key:cacheKey,body}:null;
+        return send(200,'application/json',body);
       }
       return send(404,'text/plain','Not found');
     }catch{return send(500,'text/plain','Archive unavailable or changed; refresh the list');}

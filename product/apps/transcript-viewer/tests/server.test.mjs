@@ -4,6 +4,7 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {request} from 'node:http';
+import {attachmentReference,attachFile} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {writeSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
 import {startViewer} from '../src/server.mjs';
 const snapshot=(id,conversationId,title)=>({schemaVersion:1,id,source:{provider:'test',conversationId},title,createdAt:null,updatedAt:null,exportedAt:'2026-01-01T00:00:00.000Z',capture:{method:'visible-dom',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages:{m0:{providerId:'1',role:'user',createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text:'日本語 <script>unsafe</script>',language:null,availability:'inline'}]}},activePath:['m0'],revisions:[]});
@@ -29,8 +30,19 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   assert.equal((await fetch(base+'/api/snapshot?id='+first.digest)).status,404);
   const merged=await (await fetch(base+'/api/conversation?provider=test&id=a')).json();
   assert.equal(merged.entities[0].message.parts[0].text,'日本語 <script>unsafe</script>');
+  const attached=snapshot('4','d','File');
+  attached.messages.m0.parts.push({kind:'file',language:null,availability:'reference-only',text:JSON.stringify({id:'file-test',name:'sample.bin',size:3,mime:'application/octet-stream'})});
+  const record=await writeSnapshot(dir,attached),file=join(dir,'sample.bin');
+  await writeFile(file,Buffer.from([0,255,1]));
+  const url=base+'/api/attachment?id='+record.digest+'&message=m0&part=1';
+  assert.equal((await fetch(url)).status,404);
+  await attachFile(dir,attachmentReference(attached,'m0',1),file);
+  const downloaded=await fetch(url);
+  assert.equal(downloaded.headers.get('content-disposition'),'attachment');
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from([0,255,1]));
+  assert.equal((await fetch(base+'/api/attachment?id='+record.digest+'&message=..%2Fsecret&part=1')).status,404);
   await writeSnapshot(dir,snapshot('2','b','new'));
-  assert.equal((await list()).groups.length,3);
+  assert.equal((await list()).groups.length,4);
   assert.equal((await fetch(base+'/api/archive?id=..%2Fetc%2Fpasswd')).status,404);
   assert.equal((await fetch(base+'/api/list',{headers:{origin:'https://example.invalid'}})).status,403);
   const hostStatus=await new Promise((resolve,reject)=>{

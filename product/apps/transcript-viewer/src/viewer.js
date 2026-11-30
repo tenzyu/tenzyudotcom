@@ -41,7 +41,7 @@ function part(p,entry,index){
             }catch{status.textContent='Attachment bytes not archived or unavailable. Inspect metadata to associate a local file.';}
           }));
       }
-      else{box.append(element('small',[p.kind,x.tool,x.contentType,p.availability].filter(Boolean).join(' · ')),element('pre',x.text||'Output unavailable'));}
+      else{box.append(element('small',[p.kind,x.tool,x.contentType,p.availability,x.omitted?'Some content unavailable':null].filter(Boolean).join(' · ')),element('pre',x.text||'Output unavailable'));}
       return box;
     }catch{}
   }
@@ -83,7 +83,7 @@ function mount(){
   const controls=element('div');controls.className='controls';
   const paths=element('select');paths.setAttribute('aria-label','Conversation path');
   function option(value,label){const o=element('option',label);o.value=value;paths.append(o);}
-  option('merged','Merged conversation');
+  if(data.coverage)option('merged','Merged conversation');
   data.paths.forEach((p,i)=>option(String(i),p.label+' · '+p.exportedAt+' · '+p.digest.slice(0,8)));
   paths.value=String(view.path);
   paths.onchange=()=>{view.path=paths.value;view.limit=100;render();};
@@ -98,6 +98,18 @@ function mount(){
   const more=button('Show next 100',()=>{view.limit+=100;render();});more.id='more';
   detail.append(controls,coverage,shown,timeline,more);render();
 }
+async function selectOriginal(group,digest){
+  const token=++selection;
+  try{
+    const s=await json('/api/archive?id='+digest);
+    if(token!==selection)return;
+    const entities=Object.entries(s.messages).map(([id,message])=>({id,message,observations:[{digest,messageId:id}]}));
+    const paths=[{digest,label:'Active path',ids:s.activePath,exportedAt:s.exportedAt},
+      ...s.revisions.flatMap(r=>r.paths.map((ids,i)=>({digest,label:'Revision '+r.anchorMessageId+' / '+(i+1),ids,exportedAt:s.exportedAt})))];
+    model={data:{title:s.title,entities,paths,active:s.activePath},group};
+    view={path:'0',query:'',filter:'all',limit:100,expanded:false};mount();
+  }catch(e){if(token===selection)detail.textContent=e.message;}
+}
 async function select(group,refresh=false){
   const token=++selection,groupKey=key(group);selected=groupKey;renderList();
   if(!refresh){view={path:'merged',query:'',filter:'all',limit:100,expanded:false};detail.textContent='Loading conversation…';}
@@ -109,7 +121,10 @@ async function select(group,refresh=false){
       view.path=i<0?'merged':String(i);
     }
     model={data,group};mount();
-  }catch(e){if(token===selection)detail.textContent=e.message;}
+  }catch(e){if(token===selection){
+    detail.replaceChildren(element('p',e.message));
+    for(const s of group.snapshots)detail.append(button('Open original '+s.exportedAt,()=>selectOriginal(group,s.digest)));
+  }}
 }
 async function refresh(){
   const token=++request;

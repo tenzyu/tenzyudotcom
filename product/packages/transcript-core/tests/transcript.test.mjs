@@ -86,7 +86,8 @@ test('observed tool activity and attachment metadata retain content without priv
     msg(3,'tool','',{channel:'commentary',author:{role:'tool',name:'example.search'},content:{content_type:'execution_output',text:'result'}}),
     msg(4,'assistant','PRIVATE',{channel:null,content:{content_type:'thoughts',thoughts:['PRIVATE']}}),
     msg(5,'assistant','progress',{channel:'commentary'}),
-    msg(6,'assistant','answer')
+    msg(6,'assistant','PRIVATE',{channel:'analysis',recipient:'example.private',content:{content_type:'code',text:'PRIVATE'}}),
+    msg(7,'assistant','answer')
   ]))]);
   assert.deepEqual(visible(s).map(m=>m.parts[0].kind),['markdown','tool-call','tool-result','commentary','markdown']);
   assert.equal(JSON.parse(visible(s)[0].parts[1].text).name,'report.txt');

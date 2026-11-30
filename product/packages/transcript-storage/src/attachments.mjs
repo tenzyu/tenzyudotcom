@@ -26,9 +26,16 @@ async function read(path,max=maxBytes){
   try{
     const stat=await file.stat();
     if(!stat.isFile()||stat.size>max)throw new Error('Invalid or oversized attachment');
-    const bytes=await file.readFile();
-    if(bytes.length!==stat.size)throw new Error('Attachment changed during read');
-    return bytes;
+    const bytes=Buffer.alloc(stat.size+1);
+    let offset=0;
+    while(offset<bytes.length){
+      const {bytesRead}=await file.read(bytes,offset,bytes.length-offset,offset);
+      if(!bytesRead)break;
+      offset+=bytesRead;
+    }
+    const after=await file.stat();
+    if(offset!==stat.size||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)throw new Error('Attachment changed during read');
+    return bytes.subarray(0,offset);
   }finally{await file.close();}
 }
 async function install(path,bytes){
