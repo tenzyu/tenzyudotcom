@@ -20,7 +20,7 @@ async function raw(digest,download=false){
   }catch(e){status.textContent=e.message;}
 }
 const kind=m=>m.parts.some(p=>p.kind==='tool-call'||p.kind==='tool-result')?'tools':m.parts.some(p=>p.kind==='commentary')?'activity':'messages';
-function part(p){
+function part(p,entry,index){
   if(p.kind==='markdown'||p.kind==='writing-block'||p.kind==='commentary'){
     const box=element('div');box.className='markdown';
     try{box.append(renderMarkdown(document,p.text));}catch{box.append(element('pre',p.text));}
@@ -30,7 +30,17 @@ function part(p){
     try{
       const x=JSON.parse(p.text);
       const box=element('div');
-      if(p.kind==='file'){box.append(element('strong',x.name??'Attachment'),element('small',[x.mime,x.size==null?null:x.size+' bytes','File bytes not archived'].filter(Boolean).join(' · ')),button('Metadata',()=>inspect('Attachment',x)));}
+      if(p.kind==='file'){
+        const source=entry.observations.at(-1);
+        box.append(element('strong',x.name??'Attachment'),element('small',[x.mime,x.size==null?null:x.size+' bytes','Observed reference'].filter(Boolean).join(' · ')),
+          button('Metadata',()=>inspect('Attachment',{...x,source,partIndex:index})),
+          button('Download archived file',async()=>{
+            try{
+              const r=await response('/api/attachment?id='+source.digest+'&message='+source.messageId+'&part='+index);
+              const url=URL.createObjectURL(await r.blob()),a=element('a');a.href=url;a.download=x.name??'attachment';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+            }catch{status.textContent='Attachment bytes not archived or unavailable. Inspect metadata to associate a local file.';}
+          }));
+      }
       else{box.append(element('small',[p.kind,x.tool,x.contentType,p.availability].filter(Boolean).join(' · ')),element('pre',x.text||'Output unavailable'));}
       return box;
     }catch{}
@@ -55,7 +65,7 @@ function render(){
     const head=element('div');head.className='event-head';
     head.append(element('strong',m.role),element('small',m.createdAt??'Unknown time'),button('JSON',()=>inspect('Observed message',e)));
     const body=element('div');
-    for(const p of m.parts)body.append(part(p));
+    m.parts.forEach((p,i)=>body.append(part(p,e,i)));
     if(kind(m)==='messages')section.append(head,body);
     else {const d=element('details');d.open=view.expanded;d.append(element('summary',m.parts[0]?.kind+' · '+(m.parts[0]?.text??'').slice(0,120)),head,body);section.append(d);}
     timeline.append(section);
@@ -74,7 +84,7 @@ function mount(){
   const paths=element('select');paths.setAttribute('aria-label','Conversation path');
   function option(value,label){const o=element('option',label);o.value=value;paths.append(o);}
   option('merged','Merged conversation');
-  data.paths.forEach((p,i)=>option(String(i),p.label+' · '+p.digest.slice(0,8)));
+  data.paths.forEach((p,i)=>option(String(i),p.label+' · '+p.exportedAt+' · '+p.digest.slice(0,8)));
   paths.value=String(view.path);
   paths.onchange=()=>{view.path=paths.value;view.limit=100;render();};
   const filter=element('select');filter.setAttribute('aria-label','Event type');

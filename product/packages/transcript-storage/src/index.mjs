@@ -71,7 +71,7 @@ async function* walk(root,directory,onError){
     if(!within(root,directory)||await realpath(directory)!==directory)return;
     for(const entry of await readdir(directory,{withFileTypes:true})){
       const path=join(directory,entry.name);
-      if(entry.isSymbolicLink())continue;
+      if(entry.isSymbolicLink()||entry.name==='.assets')continue;
       if(entry.isDirectory())yield* walk(root,path,onError);
       else if(entry.isFile()&&entry.name.endsWith('.json'))yield path;
     }

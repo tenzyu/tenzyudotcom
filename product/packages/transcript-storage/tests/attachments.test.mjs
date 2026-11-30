@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,rm,readdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {attachmentReference,attachFile,loadAttachment} from '../src/attachments.mjs';
+test('explicit attachment association preserves exact bytes and rejects replacement',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'attachments-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const snapshot={source:{provider:'chatgpt',conversationId:'c'},messages:{m0:{parts:[{kind:'file',availability:'reference-only',text:JSON.stringify({id:'file-test',name:'report.bin',size:3,mime:'application/octet-stream'})}]}}};
+  const ref=attachmentReference(snapshot,'m0',0),file=join(root,'local.bin');
+  assert.equal(await loadAttachment(root,ref),null);
+  await writeFile(file,Buffer.from([0,255,1]));
+  const a=await attachFile(root,ref,file),b=await attachFile(root,{...ref,key:'a'.repeat(64)},file);
+  assert.equal(a.digest,b.digest);
+  assert.equal((await readdir(join(root,'.assets','objects'))).length,1);
+  assert.deepEqual(await loadAttachment(root,ref),Buffer.from([0,255,1]));
+  await writeFile(file,Buffer.from([0,255,2]));
+  await assert.rejects(attachFile(root,ref,file),/conflict/);
+  assert.deepEqual(await loadAttachment(root,ref),Buffer.from([0,255,1]));
+  await writeFile(file,'too long');
+  await assert.rejects(attachFile(root,ref,file),/size/);
+});

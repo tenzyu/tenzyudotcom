@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {mergeConversation} from './conversation.mjs';
+import {attachmentReference,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {createArchiveScanner,loadArchive} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
 let bundled;
@@ -31,10 +32,10 @@ export async function startViewer(directory,port=0){
   };
   const server=createServer(async(req,res)=>{
     const host='127.0.0.1:'+server.address().port;
-    const send=(code,type,data)=>{
+    const send=(code,type,data,extra={})=>{
       res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
         'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-        'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer'});
+        'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer',...extra});
       res.end(data);
     };
     if(req.headers.host!==host||(req.headers.origin&&req.headers.origin!=='http://'+host)||
@@ -58,6 +59,15 @@ export async function startViewer(directory,port=0){
         let archive=await loadArchive(current??await reconcile(),digest);
         if(!archive)archive=await loadArchive(await reconcile(),digest);
         return archive?send(200,'application/json',archive.bytes):send(404,'text/plain','Not found');
+      }
+      if(url.pathname==='/api/attachment'){
+        const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
+        if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d+$/.test(part))return send(404,'text/plain','Not found');
+        const archive=await loadArchive(await reconcile(),digest);
+        const reference=archive&&attachmentReference(archive.snapshot,message,Number(part));
+        const bytes=reference&&await loadAttachment(directory,reference);
+        if(!bytes)return send(404,'text/plain','Attachment bytes not archived');
+        return send(200,'application/octet-stream',bytes,{'Content-Disposition':'attachment'});
       }
       if(url.pathname==='/api/conversation'){
         const provider=url.searchParams.get('provider'),id=url.searchParams.get('id');
