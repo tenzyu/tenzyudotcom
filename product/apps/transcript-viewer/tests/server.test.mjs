@@ -44,7 +44,11 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   await writeFile(file,Buffer.from([0,255,1]));
   const url=base+'/api/attachment?id='+record.digest+'&message=m0&part=1';
   assert.equal((await fetch(url)).status,404);
-  await attachFile(dir,attachmentReference(attached,'m0',1),file);
+  const upload={method:'POST',headers:{origin:base,'x-transcript-attachment':'1','content-type':'application/octet-stream'},body:Buffer.from([0,255,1])};
+  assert.equal((await fetch(url,{...upload,headers:{...upload.headers,origin:'https://evil.invalid'}})).status,403);
+  assert.equal((await fetch(url,{...upload,body:Buffer.from([1])})).status,400);
+  assert.equal((await fetch(url,upload)).status,200);
+  assert.equal((await fetch(url,{...upload,body:Buffer.from([0,255,2])})).status,409);
   const downloaded=await fetch(url);
   assert.equal(downloaded.headers.get('content-disposition'),'attachment');
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from([0,255,1]));

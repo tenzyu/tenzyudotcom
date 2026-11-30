@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
+    "lucide-react": "catalog:",
     "mdast-util-to-hast": "13.2.2",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "remark-gfm": "catalog:",
     "remark-parse": "11.0.0",
     "unified": "11.0.5"

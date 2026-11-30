@@ -1,0 +1,143 @@
+import React,{useState,useEffect,useLayoutEffect,useMemo,useRef,memo} from 'react';
+import {createRoot} from 'react-dom/client';
+import {Archive,Search,ChevronDown,ChevronRight,PanelLeft,FileText,Download,Copy,Code2,Braces,Paperclip,ExternalLink,ArrowDown,Activity,Clock,Check,Upload,X,MessageSquare,AlertCircle} from 'lucide-react';
+import {renderMarkdown} from './markdown.mjs';
+import {eventKind,partData,toolLabel,timelineRows,activitySummary} from './timeline.mjs';
+
+const key=g=>JSON.stringify(g.source);
+const date=t=>t?new Date(t).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'Unknown time';
+const api=async(url,options)=>{const res=await fetch(url,{cache:'no-store',...options});if(!res.ok)throw Error((await res.text()).slice(0,180)||'HTTP '+res.status);return res;};
+const json=async(url,options)=>(await api(url,options)).json();
+const convURL=g=>'/api/conversation?'+new URLSearchParams({provider:g.source.provider,id:g.source.conversationId});
+const archiveURL=d=>'/api/archive?id='+encodeURIComponent(d);
+const originalURL=source=>source?.provider==='chatgpt'&&/^[0-9a-f-]{36}$/i.test(source.conversationId)?'https://chatgpt.com/c/'+source.conversationId:null;
+const pathKey=p=>JSON.stringify([p.digest,p.label]);
+function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+function IconButton({icon:Icon,label,children,...props}){return <button type="button" className="action" title={label} aria-label={label} {...props}><Icon size={15}/>{children}</button>}
+function localDate(t){if(!t)return 'Unknown date';return new Date(t).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'});}
+function useDebounce(value){const [result,set]=useState(value);useEffect(()=>{const t=setTimeout(()=>set(value),250);return()=>clearTimeout(t)},[value]);return result;}
+const Markdown=memo(function Markdown({text}){
+  const host=useRef(null);
+  useLayoutEffect(()=>{try{host.current.replaceChildren(renderMarkdown(document,text));}catch{host.current.textContent=text;}},[text]);
+  return <div className="markdown" ref={host}/>;
+});
+function Pretty({text}){let value=text;try{value=JSON.stringify(JSON.parse(text),null,2)}catch{}return <pre className="payload">{value||'No content was captured.'}</pre>}
+function Attachment({part,entry,index,source,inspect}){
+  const data=partData(part),observed=entry.observations.at(-1),file=useRef(null);
+  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false);
+  if(!data||!observed)return <div className="missing"><Paperclip size={15}/>{part.text||'Attachment unavailable'}</div>;
+  const url='/api/attachment?'+new URLSearchParams({id:observed.digest,message:observed.messageId,part:String(index)});
+  const canAttach=part.availability==='reference-only'&&typeof data.id==='string'&&/^file[-_][A-Za-z0-9_-]{1,128}$/.test(data.id)&&typeof data.name==='string'&&!!data.name;
+  async function retrieve(){setBusy(true);setStatus('');try{download(await (await api(url)).blob(),data.name||'attachment');setStatus('Saved to Downloads.');}catch(e){setStatus('Not archived. Download in ChatGPT, then attach the local file.');}finally{setBusy(false)}}
+  async function attach(e){const selected=e.target.files?.[0];e.target.value='';if(!selected)return;setBusy(true);setStatus('');try{
+    if(data.size!=null&&selected.size!==data.size)throw Error('Size differs from the observed file.');
+    await api(url,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Transcript-Attachment':'1'},body:selected});setStatus('Archived. Available for download.');
+  }catch(e){setStatus(e.message)}finally{setBusy(false)}}
+  return <div className="attachment"><div className="file-icon"><FileText size={21}/></div><div className="file-info"><strong>{data.name||'Attachment'}</strong><small>{[data.mime,data.size==null?null:new Intl.NumberFormat(undefined,{style:'unit',unit:'byte',notation:'compact'}).format(data.size),'On demand'].filter(Boolean).join(' · ')}</small></div><div className="file-actions">
+  {canAttach&&<><IconButton icon={Download} label="Download archived file" disabled={busy} onClick={retrieve}/><IconButton icon={Upload} label="Attach local file" disabled={busy} onClick={()=>file.current.click()}/><input ref={file} type="file" hidden onChange={attach}/></>}
+  {originalURL(source)&&<a className="action" href={originalURL(source)} target="_blank" rel="noreferrer" title="Open original conversation" aria-label="Open original conversation"><ExternalLink size={15}/></a>}
+  <IconButton icon={Braces} label="Attachment metadata" onClick={()=>inspect('Attachment',{...data,source:observed,partIndex:index})}/></div>{status&&<p role="status" className="file-status">{status}</p>}</div>;
+}
+function Parts({entry,source,inspect}){
+  return entry.message.parts.map((p,i)=>{
+    const data=partData(p);
+    if(p.kind==='file')return <Attachment key={i} part={p} entry={entry} index={i} source={source} inspect={inspect}/>;
+    if(['markdown','commentary','writing-block'].includes(p.kind))return <Markdown key={i} text={p.text}/>;
+    if(p.kind==='tool-call'||p.kind==='tool-result')return <div className="tool-payload" key={i}><div className="label">{p.kind==='tool-call'?'Input':'Output'}{data?.omitted?' · Partial or omitted':''}{p.availability!=='inline'?' · '+p.availability:''}</div><Pretty text={typeof data?.text==='string'?data.text:p.text}/></div>;
+    if(p.kind==='code')return <div key={i}><div className="label">{p.language||'Code'}</div><pre className="payload">{p.text}</pre></div>;
+    return <div className="missing" key={i}><AlertCircle size={14}/>{p.kind} · {p.availability} · {p.text}</div>;
+  });
+}
+function Message({entry,source,inspect}){
+  const m=entry.message,user=m.role==='user';
+  return <section className={'message '+(user?'user':'assistant')} data-event={entry.id}>
+    <div className="message-meta"><span className="speaker">{user?'You':'Assistant'}</span><time title={m.createdAt||''}>{date(m.createdAt)}</time></div>
+    <div className="message-body"><Parts entry={entry} source={source} inspect={inspect}/></div>
+    <div className="message-actions"><IconButton icon={Copy} label="Copy message" onClick={()=>navigator.clipboard.writeText(m.parts.map(p=>p.text).join('\n\n')).catch(()=>inspect('Message text',m.parts.map(p=>p.text).join('\n\n')))}/><IconButton icon={Braces} label="Message JSON" onClick={()=>inspect('Observed message',entry)}/></div>
+  </section>;
+}
+function ToolEntry({entry,source,inspect,expanded}){
+  const [open,setOpen]=useState(expanded);
+  useEffect(()=>setOpen(expanded),[expanded]);
+  const p=entry.message.parts.find(p=>p.kind==='tool-call'||p.kind==='tool-result'),data=p&&partData(p);
+  return <div className="tool-entry"><button className="tool-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<Code2 size={15}/><span className="tool-name">{p?toolLabel(p):'Tool event'}</span><span className="tool-type">{p?.kind==='tool-call'?'Input':'Result'}</span>{(data?.omitted||p?.availability!=='inline')&&<span className="warning">Partial</span>}<time>{date(entry.message.createdAt)}</time></button>
+  {open&&<div className="tool-detail"><Parts entry={entry} source={source} inspect={inspect}/><IconButton icon={Braces} label="Tool event JSON" onClick={()=>inspect('Tool event',entry)}>JSON</IconButton></div>}</div>;
+}
+function WorkGroup({row,source,inspect,expanded}){
+  const [open,setOpen]=useState(expanded),[limit,setLimit]=useState(50);
+  useEffect(()=>setOpen(expanded),[expanded]);
+  const summary=useMemo(()=>activitySummary(row.entries),[row.entries]);
+  return <section className="work-group" data-event={row.id}><button type="button" className="work-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<ChevronDown size={16}/>:<ChevronRight size={16}/>}<Activity size={16}/><strong>{summary.calls?summary.calls+' tool '+(summary.calls===1?'call':'calls'):'Tool activity'}</strong><span>{summary.results} results{summary.omitted?' · '+summary.omitted+' partial':''}</span><span className="work-names">{summary.tools.slice(0,2).join(', ')}{summary.tools.length>2?' +'+(summary.tools.length-2):''}</span></button>
+  {open&&<div className="work-content">{row.entries.slice(0,limit).map(e=><ToolEntry key={e.id} entry={e} source={source} inspect={inspect} expanded={expanded}/>)}{row.entries.length>limit&&<button className="quiet" onClick={()=>setLimit(n=>n+50)}>Show more activity</button>}</div>}</section>;
+}
+function Inspector({value,onClose}){
+  const dialog=useRef(null),raw=useRef(null);
+  useEffect(()=>{if(value&&!dialog.current.open)dialog.current.showModal();else if(!value&&dialog.current.open)dialog.current.close();},[value]);
+  return <dialog ref={dialog} onClose={onClose} className="inspector"><div className="inspector-head"><strong>{value?.title}</strong><IconButton icon={Copy} label="Copy JSON" onClick={()=>navigator.clipboard.writeText(raw.current.textContent).catch(()=>raw.current.focus())}/><IconButton icon={X} label="Close inspector" onClick={onClose}/></div><pre ref={raw} tabIndex={0}>{value?.text}</pre></dialog>;
+}
+function App(){
+  const [groups,setGroups]=useState([]),[matches,setMatches]=useState(null),[query,setQuery]=useState(''),[selected,setSelected]=useState(null),[indexError,setIndexError]=useState(''),[invalid,setInvalid]=useState(0),[ready,setReady]=useState(false),[sidebar,setSidebar]=useState(true);
+  const [model,setModel]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[path,setPath]=useState('merged'),[filter,setFilter]=useState('all'),[find,setFind]=useState(''),[expanded,setExpanded]=useState(false),[limit,setLimit]=useState(60),[inspection,setInspection]=useState(null),[atEnd,setAtEnd]=useState(true);
+  const debounced=useDebounce(query),viewport=useRef(null),follow=useRef(true),prepend=useRef(null);
+  const group=groups.find(g=>key(g)===selected);
+  const signature=group?JSON.stringify(group.snapshots):'';
+  const groupRef=useRef(group);groupRef.current=group;
+  const modelRef=useRef(model);modelRef.current=model;
+  const inspect=(title,data)=>setInspection({title,text:typeof data==='string'?data:JSON.stringify(data,null,2)});
+  function choose(g){setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
+  useEffect(()=>{
+    let live=true,timer;
+    async function poll(){try{const d=await json('/api/list');if(live){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old??(d.groups[0]?key(d.groups[0]):null));}}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
+    void poll();return()=>{live=false;clearTimeout(timer)};
+  },[]);
+  useEffect(()=>{
+    let live=true,timer;
+    if(!debounced.trim()){setMatches(null);return;}
+    async function poll(){try{const d=await json('/api/list?q='+encodeURIComponent(debounced));if(live)setMatches(new Set(d.groups.map(key)));}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
+    void poll();return()=>{live=false;clearTimeout(timer)};
+  },[debounced]);
+  useEffect(()=>{
+    if(!selected||!signature)return;
+    let live=true;const g=groupRef.current;
+    if(!modelRef.current||modelRef.current.key!==selected)setLoading(true);
+    json(convURL(g)).then(data=>{if(live){setModel({key:selected,data});setError('');setLoading(false);setPath(old=>old==='merged'||data.paths.some(p=>pathKey(p)===old)?old:'merged');}},e=>{if(live){setError(e.message);setLoading(false);}});
+    return()=>{live=false};
+  },[selected,signature]);
+  async function openOriginal(digest){
+    const g=groupRef.current,identity=selected;try{const s=await json(archiveURL(digest));if(key(groupRef.current??{})!==identity)return;
+      const entities=Object.entries(s.messages).map(([id,message])=>({id,message,observations:[{digest,messageId:id}]}));
+      const paths=[{digest,label:'Active path',ids:s.activePath,exportedAt:s.exportedAt},...s.revisions.flatMap(r=>r.paths.map((ids,i)=>({digest,label:'Revision '+r.anchorMessageId+' / '+(i+1),ids,exportedAt:s.exportedAt})))];
+      setModel({key:identity,data:{title:s.title,source:g.source,entities,paths,active:s.activePath}});setPath(pathKey(paths[0]));setError('');setLimit(60);follow.current=true;
+    }catch(e){setError(e.message)}
+  }
+  const data=model?.key===selected?model.data:null;
+  const chosen=data?.paths.find(p=>pathKey(p)===path);
+  const entries=useMemo(()=>{if(!data)return [];const lookup=new Map(data.entities.map(e=>[e.id,e]));return (chosen?.ids??data.active).map(id=>lookup.get(id)).filter(Boolean)},[data,chosen]);
+  const rows=useMemo(()=>timelineRows(entries,{filter,query:find}),[entries,filter,find]);
+  const visible=rows.slice(Math.max(0,rows.length-limit));
+  useLayoutEffect(()=>{const el=viewport.current;if(!el)return;if(prepend.current!=null){el.scrollTop=el.scrollHeight-prepend.current.height+prepend.current.top;prepend.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[rows,limit,selected]);
+  const displayed=matches?groups.filter(g=>matches.has(key(g))):groups;
+  const digest=chosen?.digest??group?.snapshots[0]?.digest;
+  const coverage=group?.snapshots.find(s=>s.digest===digest)?.coverage;
+  async function original(save){if(!digest)return;try{const r=await api(archiveURL(digest));if(save)download(await r.blob(),digest+'.json');else inspect('Original archive JSON',await r.text());}catch(e){setError(e.message)}}
+  function resetFilter(){setLimit(60);follow.current=true;}
+  return <div className={'shell '+(!sidebar?'sidebar-hidden':'')}>
+    {sidebar&&<aside className="sidebar"><div className="brand"><span className="brand-icon"><Archive size={19}/></span><div><strong>Transcript Archive</strong><small>Local workspace</small></div><IconButton icon={PanelLeft} label="Hide sidebar" onClick={()=>setSidebar(false)}/></div>
+      <label className="search"><Search size={16}/><input aria-label="Search archive" placeholder="Search conversations…" value={query} maxLength={256} onChange={e=>setQuery(e.target.value)}/>{query&&<IconButton icon={X} label="Clear search" onClick={()=>setQuery('')}/>}</label>
+      <div className="sidebar-heading">Conversations <span>{displayed.length}</span></div><nav aria-label="Conversations">{displayed.map((g,i)=><React.Fragment key={key(g)}>{(i===0||localDate(displayed[i-1].snapshots[0].sortTime)!==localDate(g.snapshots[0].sortTime))&&<div className="date-label">{localDate(g.snapshots[0].sortTime)}</div>}<button className={'thread '+(selected===key(g)?'selected':'')} onClick={()=>choose(g)} aria-current={selected===key(g)?'page':undefined}><MessageSquare size={15}/><span><strong>{g.snapshots[0].title||'Untitled'}</strong><small>{date(g.snapshots[0].sortTime)} · {g.snapshots.length} {g.snapshots.length===1?'version':'versions'}</small></span></button></React.Fragment>)}{ready&&!displayed.length&&<p className="empty-small">No matching conversations.</p>}</nav>
+      <footer className="sidebar-footer"><span className="live-dot"/>{indexError?'Index unavailable':'Local · Auto-sync'}<span>{invalid?invalid+' unreadable':''}</span></footer></aside>}
+    <main className="workspace"><header className="topbar">{!sidebar&&<IconButton icon={PanelLeft} label="Show sidebar" onClick={()=>setSidebar(true)}/>}<div className="title-block"><h1>{data?.title||group?.snapshots[0]?.title||'Transcript Archive'}</h1><small>{group?group.snapshots.length+' observations · '+(coverage?.activePath==='observed-complete'?'Observed complete':'Partial history'):'Read-only conversation history'}</small></div><div className="top-actions">{originalURL(group?.source)&&<a href={originalURL(group.source)} target="_blank" rel="noreferrer" className="action" title="Open in ChatGPT"><ExternalLink size={15}/><span>Original</span></a>}<IconButton icon={Braces} label="Inspect archive JSON" disabled={!digest} onClick={()=>original(false)}/><IconButton icon={Download} label="Download original JSON" disabled={!digest} onClick={()=>original(true)}/></div></header>
+    {data&&<div className="toolbar"><div className="filter-tabs" role="group" aria-label="Event filter">{[['all','All'],['reading','Reading'],['tools','Tools'],['activity','Activity'],['files','Files']].map(([id,label])=><button key={id} className={filter===id?'active':''} aria-pressed={filter===id} onClick={()=>{setFilter(id);resetFilter()}}>{label}</button>)}</div><label className="search find"><Search size={14}/><input aria-label="Search current conversation" placeholder="Find in thread" value={find} onChange={e=>{setFind(e.target.value);resetFilter()}}/></label><select aria-label="Conversation path" value={path} onChange={e=>{setPath(e.target.value);resetFilter()}}>{data.coverage&&<option value="merged">Merged view</option>}{data.paths.map(p=><option key={pathKey(p)} value={pathKey(p)}>{p.label} · {date(p.exportedAt)}</option>)}</select><IconButton icon={Activity} label={expanded?'Collapse activity':'Expand activity'} onClick={()=>setExpanded(!expanded)}/></div>}
+    <div ref={viewport} className="viewport" onScroll={e=>{const el=e.currentTarget,near=el.scrollHeight-el.scrollTop-el.clientHeight<100;follow.current=near;setAtEnd(near);}}>
+      {indexError&&<p className="notice">{indexError}</p>}
+      {error&&<div className="empty"><AlertCircle size={24}/><h2>Cannot load merged conversation</h2><p>{error}</p>{group?.snapshots.map(s=><button key={s.digest} className="quiet" onClick={()=>openOriginal(s.digest)}>Open original · {date(s.exportedAt)}</button>)}</div>}
+      {!data&&!error&&<div className="empty"><Archive size={32}/><h2>{loading||!ready?'Loading archive…':'Select a conversation'}</h2><p>Open a chat in ChatGPT to add it to your local archive.</p></div>}
+      {data&&!error&&<div className="timeline"><div className="timeline-note"><Clock size={14}/><span>{chosen?'Original observation':'Merged observations'} · {entries.length} events · {coverage?.revisions??'unknown'} revisions · assets {coverage?.assets??'unknown'}</span></div>
+      {visible.length<rows.length&&<button className="load-more" onClick={()=>{const el=viewport.current;prepend.current={height:el.scrollHeight,top:el.scrollTop};setLimit(n=>n+60)}}>Load older · {rows.length-visible.length} more rows</button>}
+      {!visible.length&&<div className="empty-small">No matching events.</div>}
+      {visible.map(row=>row.kind==='tools'?<WorkGroup key={row.id} row={row} source={group?.source} inspect={inspect} expanded={expanded}/>:row.kind==='activity'?<div key={row.id} className="narration"><Activity size={15}/><div><Parts entry={row.entries[0]} source={group?.source} inspect={inspect}/><IconButton icon={Braces} label="Activity JSON" onClick={()=>inspect('Activity',row.entries[0])}/></div></div>:<Message key={row.id} entry={row.entries[0]} source={group?.source} inspect={inspect}/>)}
+      <div className="end-note">{visible.length} of {rows.length} rows · Source order preserved</div></div>}
+    </div>{data&&!atEnd&&<button className="jump" onClick={()=>{follow.current=true;viewport.current.scrollTop=viewport.current.scrollHeight}}><ArrowDown size={16}/> Latest</button>}</main>
+    <Inspector value={inspection} onClose={()=>setInspection(null)}/></div>;
+}
+createRoot(document.getElementById('root')).render(<App/>);

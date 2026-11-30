@@ -53,8 +53,11 @@ async function install(path,bytes){
 }
 // Association is explicit. Filename similarity alone is not proof of identity.
 export async function attachFile(directory,reference,path){
+  return attachBytes(directory,reference,await read(path));
+}
+export async function attachBytes(directory,reference,bytes){
   if(!reference||!/^[a-f0-9]{64}$/.test(reference.key))throw new Error('Invalid attachment reference');
-  const bytes=await read(path);
+  if(!Buffer.isBuffer(bytes)||bytes.length>maxBytes)throw new Error('Invalid or oversized attachment');
   if(reference.size!==null&&bytes.length!==reference.size)throw new Error('Attachment size differs from observed metadata');
   const root=await realpath(directory),assets=await dir(root,'.assets',true),objects=await dir(assets,'objects',true),refs=await dir(assets,'refs',true);
   const digest=hash(bytes);

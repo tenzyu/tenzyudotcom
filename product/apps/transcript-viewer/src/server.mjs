@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
-import {attachmentReference,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
+import {attachmentReference,loadAttachment,attachBytes} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {createArchiveScanner,loadArchive} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
 let bundled;
@@ -14,7 +14,7 @@ async function bundle(){
   const dir=await mkdtemp(join(tmpdir(),'transcript-viewer-'));
   try{
     const out=join(dir,'viewer.js');
-    await promisify(execFile)('bun',['build',fileURLToPath(new URL('./viewer.js',import.meta.url)),'--target=browser','--format=esm','--outfile='+out],{timeout:30000});
+    await promisify(execFile)('bun',['build',fileURLToPath(new URL('./viewer.jsx',import.meta.url)),'--target=browser','--format=esm','--outfile='+out],{timeout:30000});
     return await readFile(out);
   }finally{await rm(dir,{recursive:true,force:true});}
 }
@@ -63,10 +63,13 @@ export async function startViewer(directory,port=0){
     };
     if(req.headers.host!==host||(req.headers.origin&&req.headers.origin!=='http://'+host)||
       req.headers['sec-fetch-site']==='cross-site')return send(403,'text/plain','Forbidden');
-    if(req.method!=='GET'||!req.url?.startsWith('/')||req.url.startsWith('//'))return send(405,'text/plain','Method not allowed');
+    if(!req.url?.startsWith('/')||req.url.startsWith('//'))return send(405,'text/plain','Method not allowed');
     try{
       const url=new URL(req.url,'http://'+host);
       if(url.origin!=='http://'+host)return send(403,'text/plain','Forbidden');
+      const upload=req.method==='POST'&&url.pathname==='/api/attachment';
+      if(req.method!=='GET'&&!upload)return send(405,'text/plain','Method not allowed');
+      if(upload&&(req.headers.origin!=='http://'+host||req.headers['x-transcript-attachment']!=='1'||req.headers['content-type']!=='application/octet-stream'))return send(403,'text/plain','Forbidden');
       if(url.pathname==='/')return send(200,'text/html; charset=utf-8',html);
       if(url.pathname==='/viewer.js')return send(200,'text/javascript; charset=utf-8',js);
       if(url.pathname==='/viewer.css')return send(200,'text/css; charset=utf-8',css);
@@ -88,6 +91,17 @@ export async function startViewer(directory,port=0){
         if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d+$/.test(part))return send(404,'text/plain','Not found');
         const archive=await loadArchive(await reconcile(),digest);
         const reference=archive&&attachmentReference(archive.snapshot,message,Number(part));
+        if(upload){
+          if(!reference)return send(404,'text/plain','Attachment reference not found');
+          const cap=64*1024*1024,declared=Number(req.headers['content-length']);
+          if(!Number.isSafeInteger(declared)||declared<0||declared>cap)return send(413,'text/plain','Invalid attachment length (64 MiB limit)');
+          if(reference.size!==null&&declared!==reference.size)return send(400,'text/plain','Attachment size differs from observed metadata');
+          const chunks=[];let length=0;
+          for await(const chunk of req){length+=chunk.length;if(length>declared||length>cap)return send(413,'text/plain','Attachment too large');chunks.push(chunk);}
+          if(length!==declared)return send(400,'text/plain','Incomplete attachment');
+          try{return send(200,'application/json',JSON.stringify(await attachBytes(directory,reference,Buffer.concat(chunks,length))));}
+          catch(error){return send(409,'text/plain','Could not associate attachment: '+(error.message==='Attachment association conflict'?'conflicting file':'storage rejected file'));}
+        }
         const bytes=reference&&await loadAttachment(directory,reference);
         if(!bytes)return send(404,'text/plain','Attachment bytes not archived');
         return send(200,'application/octet-stream',bytes,{'Content-Disposition':'attachment'});
@@ -106,6 +120,8 @@ export async function startViewer(directory,port=0){
       return send(404,'text/plain','Not found');
     }catch{return send(500,'text/plain','Archive unavailable or changed; refresh the list');}
   });
+  server.requestTimeout=60000;
+  server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
   return server;
 }
