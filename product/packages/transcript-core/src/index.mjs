@@ -3,7 +3,7 @@ const string = v => typeof v === 'string';
 const nonempty = v => string(v) && v.length > 0;
 const time = v => v === null || (string(v) && /^\d{4}-\d{2}-\d{2}T/.test(v) && Number.isFinite(Date.parse(v)));
 const coverage = new Set(['observed-complete','partial','not-loaded','unavailable']);
-const kinds = new Set(['markdown','code','writing-block','citation','image','file','unsupported']);
+const kinds = new Set(['markdown','code','writing-block','citation','image','file','unsupported','tool-call','tool-result','commentary']);
 function check(ok, field) {
   if (!ok) throw new TypeError('Invalid transcript: ' + field);
 }
@@ -29,7 +29,7 @@ export function validateSnapshot(s) {
   for(const [key,m] of Object.entries(s.messages)) {
     check(/^m[0-9]+$/.test(key),'local entity ID');
     shape(m,['providerId','role','createdAt','parentProviderId','parts','hasVersions'],'message');
-    check(nonempty(m.providerId) && ['user','assistant'].includes(m.role) && time(m.createdAt) &&
+    check(nonempty(m.providerId) && ['user','assistant','tool'].includes(m.role) && time(m.createdAt) &&
       (m.parentProviderId===null || nonempty(m.parentProviderId)) &&
       typeof m.hasVersions==='boolean' && Array.isArray(m.parts),'message values');
     for(const p of m.parts) {
@@ -76,3 +76,5 @@ export async function semanticDigest(s) {
   const hash=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(semanticPayload(s)));
   return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
 }
+
+export const isConversationMessage=m=>m.role!=='tool'&&!m.parts.some(p=>p.kind==='tool-call'||p.kind==='commentary');

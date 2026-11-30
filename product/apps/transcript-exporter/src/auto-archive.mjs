@@ -1,6 +1,6 @@
 import {conversationId,visibleSnapshot,historyCursor} from './capture.mjs';
 import {assembleChatGPT,matchRequest} from '../../../packages/transcript-core/src/chatgpt.mjs';
-import {semanticDigest} from '../../../packages/transcript-core/src/index.mjs';
+import {semanticDigest,isConversationMessage} from '../../../packages/transcript-core/src/index.mjs';
 
 const maxBytes=32*1024*1024;
 export function createAutoArchive({url,read,enqueue,now=()=>new Date().toISOString()}){
@@ -56,7 +56,7 @@ export function createAutoArchive({url,read,enqueue,now=()=>new Date().toISOStri
     if(c.records.size){
       try{
         const candidate=assembleChatGPT({...metadata,conversationId:c.id,tabId:0,epoch:c.epoch,captures:[...c.records.values()]});
-        const path=candidate.activePath.map(key=>candidate.messages[key].providerId);
+        const path=candidate.activePath.map(key=>candidate.messages[key]).filter(isConversationMessage).map(m=>m.providerId);
         // A validated response chain has its own identity and coverage evidence.
         // DOM agreement, when available, remains a guard against stale branch data.
         if(path.length&&(!usableDom||ids.length<=path.length&&ids.every((id,i)=>id===path[path.length-ids.length+i]))){

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,symlink,rm,readdir,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {writeSnapshot,scanArchive,loadSnapshot,createArchiveScanner} from '../src/index.mjs';
+import {writeSnapshot,scanArchive,loadArchive,createArchiveScanner} from '../src/index.mjs';
 const snapshot=(id,conversationId,title,updatedAt=null)=>({schemaVersion:1,id,source:{provider:'test',conversationId},title,createdAt:null,updatedAt,exportedAt:'2026-01-01T00:00:00.000Z',capture:{method:'visible-dom',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages:{m0:{providerId:'1',role:'user',createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text:'日本語 <script>unsafe</script>',language:null,availability:'inline'}]}},activePath:['m0'],revisions:[]});
 test('atomic no-overwrite, concurrent dedup, grouping, order, search and symlink exclusion',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'transcript-'));
@@ -27,8 +27,8 @@ test('atomic no-overwrite, concurrent dedup, grouping, order, search and symlink
   assert.equal(index.groups[0].snapshots[0].sortSource,'updatedAt');
   assert.equal(index.invalidFiles,1);
   assert.ok((await readdir(archive)).every(name=>!name.endsWith('.tmp')));
-  assert.equal((await loadSnapshot(index,writes[0].digest)).title,'older');
-  assert.equal(await loadSnapshot(index,'../secret'),null);
+  assert.equal((await loadArchive(index,writes[0].digest)).snapshot.title,'older');
+  assert.equal(await loadArchive(index,'../secret'),null);
   assert.equal((await scanArchive(archive,'nonexistent')).groups.length,0);
 });
 

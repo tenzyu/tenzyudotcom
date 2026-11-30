@@ -1,12 +1,1 @@
-:root {color-scheme:light dark;font:16px system-ui,sans-serif}
-body {margin:0;max-width:120rem;margin-inline:auto}
-header {padding:1rem;border-bottom:1px solid gray}
-h1 {font-size:1.25rem;margin-top:0}
-main {display:grid;grid-template-columns:minmax(15rem,1fr) 3fr}
-nav,article {padding:1rem;min-width:0}
-nav {border-right:1px solid gray}
-button {display:block;text-align:left;margin:.5rem 0;padding:.5rem;max-width:100%;overflow-wrap:anywhere}
-section {border-bottom:1px solid gray;padding:.5rem 0}
-pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
-small {display:block;opacity:.8}
-@media(max-width:720px){main{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid gray}}
+:root{color-scheme:light dark;font:15px system-ui,sans-serif}*{box-sizing:border-box}body{margin:0}header{padding:1rem;border-bottom:1px solid GrayText;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}h1{font-size:1.2rem;margin:0}main{display:grid;grid-template-columns:minmax(15rem,22%) minmax(0,1fr)}nav,article{padding:1rem;min-width:0}nav{border-right:1px solid GrayText;position:sticky;top:0;max-height:100vh;overflow:auto}nav button{display:block;width:100%;text-align:left;margin:.25rem 0}.selected{outline:2px solid Highlight}article{max-width:72rem;width:100%;margin:auto}button,input,select{font:inherit;padding:.35rem .55rem;max-width:100%}button{cursor:pointer}.controls,.event-head{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.controls{margin:1rem 0}section{border-bottom:1px solid GrayText;padding:1rem 0;overflow-wrap:anywhere}small{opacity:.8}pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;padding:.75rem;background:color-mix(in srgb,CanvasText 7%,Canvas);font: .9rem/1.5 monospace}.markdown{line-height:1.65;overflow:auto}.markdown table{border-collapse:collapse}.markdown th,.markdown td{padding:.45rem;border:1px solid GrayText}.markdown blockquote{border-left:3px solid GrayText;margin-left:0;padding-left:1rem}.reference{text-decoration:underline}summary{cursor:pointer;overflow-wrap:anywhere}dialog{width:min(90vw,65rem);max-height:90vh}dialog pre{max-height:70vh;overflow:auto}#coverage,#shown{font-size:.85rem;color:GrayText}@media(max-width:720px){main{grid-template-columns:1fr}nav{position:static;max-height:35vh;border-right:0;border-bottom:1px solid GrayText}}

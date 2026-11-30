@@ -1,5 +1,5 @@
 import {assembleChatGPT,matchRequest} from '../../../packages/transcript-core/src/chatgpt.mjs';
-import {validateSnapshot} from '../../../packages/transcript-core/src/index.mjs';
+import {validateSnapshot,isConversationMessage} from '../../../packages/transcript-core/src/index.mjs';
 
 export const origin='https://chatgpt.com';
 export const conversationId=url=>{
@@ -80,7 +80,7 @@ export function createSession({tabId,id,epoch=crypto.randomUUID(),onChange=()=>{
     if(phase!=='observing'||requests.size||!captures.length)throw new Error('Observation is not ready');
     if(omitted)throw new Error('Some responses could not be captured. Restart observation or export visible messages.');
     const s=assembleChatGPT({...metadata,conversationId:id,tabId,epoch,captures});
-    const ids=s.activePath.map(key=>s.messages[key].providerId),visible=rows.map(row=>row.id);
+    const ids=s.activePath.map(key=>s.messages[key]).filter(isConversationMessage).map(m=>m.providerId),visible=rows.map(row=>row.id);
     if(!visible.length||visible.length>ids.length||visible.some((value,i)=>value!==ids[ids.length-visible.length+i]))
       throw new Error('Observed path differs from visible messages. Refresh or use visible export.');
     return s;

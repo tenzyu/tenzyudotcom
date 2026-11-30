@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {request} from 'node:http';
@@ -19,11 +19,19 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   assert.equal(page.status,200);assert.ok(page.headers.get('content-security-policy').includes("default-src 'none'"));
   const list=()=>fetch(base+'/api/list').then(r=>r.json());
   assert.equal((await list()).groups.length,1);
-  const response=await fetch(base+'/api/snapshot?id='+first.digest);
+  const response=await fetch(base+'/api/archive?id='+first.digest);
   assert.equal((await response.json()).title,'first');
+  const exact=JSON.stringify(snapshot('3','c','Imported formatting'),null,2)+'\n';
+  const {semanticDigest}=await import('../../../packages/transcript-core/src/index.mjs');
+  const digest=await semanticDigest(JSON.parse(exact));
+  await writeFile(join(dir,'imported.json'),exact);
+  assert.equal(await (await fetch(base+'/api/archive?id='+digest)).text(),exact);
+  assert.equal((await fetch(base+'/api/snapshot?id='+first.digest)).status,404);
+  const merged=await (await fetch(base+'/api/conversation?provider=test&id=a')).json();
+  assert.equal(merged.entities[0].message.parts[0].text,'日本語 <script>unsafe</script>');
   await writeSnapshot(dir,snapshot('2','b','new'));
-  assert.equal((await list()).groups.length,2);
-  assert.equal((await fetch(base+'/api/snapshot?id=..%2Fetc%2Fpasswd')).status,404);
+  assert.equal((await list()).groups.length,3);
+  assert.equal((await fetch(base+'/api/archive?id=..%2Fetc%2Fpasswd')).status,404);
   assert.equal((await fetch(base+'/api/list',{headers:{origin:'https://example.invalid'}})).status,403);
   const hostStatus=await new Promise((resolve,reject)=>{
     const req=request(base+'/api/list',{headers:{host:'evil.invalid'}},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.end();

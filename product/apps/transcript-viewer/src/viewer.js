@@ -1,59 +1,119 @@
-const list=document.querySelector('#list'),detail=document.querySelector('#detail');
-const search=document.querySelector('#search'),status=document.querySelector('#status');
-let active=null,listSignature='',generation=0,searchTimer;
-const element=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e;};
-async function json(url){
-  const res=await fetch(url,{cache:'no-store'});
-  if(!res.ok)throw new Error('Request failed: '+res.status);
-  return res.json();
+import {renderMarkdown} from './markdown.mjs';
+const $=id=>document.getElementById(id);
+const list=$('list'),detail=$('detail'),search=$('search'),status=$('status'),inspector=$('inspector');
+const element=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+const button=(label,action)=>{const e=element('button',label);e.type='button';e.onclick=action;return e;};
+let groups=[],signature='',selected=null,selection=0,request=0,searchTimer,model=null,view=null;
+const key=g=>JSON.stringify(g.source);
+async function response(url){
+  const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error('Request failed: '+r.status);return r;
 }
-function renderPath(s,path){
-  const fragment=document.createDocumentFragment();
-  for(const id of path){
-    const m=s.messages[id],section=element('section','');
-    section.append(element('strong',m.role),element('small',m.createdAt??'Unknown message time'));
-    for(const p of m.parts)section.append(element('pre',p.availability==='inline'?p.text:'['+p.kind+': '+p.text+']'));
-    fragment.append(section);
-  }
-  return fragment;
-}
-async function select(digest){
-  active=digest;
+const json=async url=>(await response(url)).json();
+function inspect(title,data){$('inspector-title').textContent=title;$('raw').textContent=typeof data==='string'?data:JSON.stringify(data,null,2);if(!inspector.open)inspector.showModal();}
+$('close').onclick=()=>inspector.close();
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('raw').textContent);}catch{$('raw').focus();}};
+async function raw(digest,download=false){
   try{
-    const s=await json('/api/snapshot?id='+digest);
-    if(active!==digest)return;
-    detail.replaceChildren(element('h2',s.title),element('small','Active path: '+s.coverage.activePath+'; revisions: '+s.coverage.revisions+'; assets: '+s.coverage.assets+'; freshness: '+s.capture.freshness));
-    const paths=element('div',''),body=element('div','');
-    function add(label,path){
-      const button=element('button',label);button.type='button';
-      button.onclick=()=>body.replaceChildren(renderPath(s,path));paths.append(button);
+    const r=await response('/api/archive?id='+digest);
+    if(!download)return inspect('Original archive',await r.text());
+    const url=URL.createObjectURL(await r.blob()),a=element('a');a.href=url;a.download=digest+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }catch(e){status.textContent=e.message;}
+}
+const kind=m=>m.parts.some(p=>p.kind==='tool-call'||p.kind==='tool-result')?'tools':m.parts.some(p=>p.kind==='commentary')?'activity':'messages';
+function part(p){
+  if(p.kind==='markdown'||p.kind==='writing-block'||p.kind==='commentary'){
+    const box=element('div');box.className='markdown';
+    try{box.append(renderMarkdown(document,p.text));}catch{box.append(element('pre',p.text));}
+    return box;
+  }
+  if(p.kind==='tool-call'||p.kind==='tool-result'||p.kind==='file'){
+    try{
+      const x=JSON.parse(p.text);
+      const box=element('div');
+      if(p.kind==='file'){box.append(element('strong',x.name??'Attachment'),element('small',[x.mime,x.size==null?null:x.size+' bytes','File bytes not archived'].filter(Boolean).join(' · ')),button('Metadata',()=>inspect('Attachment',x)));}
+      else{box.append(element('small',[p.kind,x.tool,x.contentType,p.availability].filter(Boolean).join(' · ')),element('pre',x.text||'Output unavailable'));}
+      return box;
+    }catch{}
+  }
+  return element('pre',p.availability==='inline'?p.text:'['+p.kind+' · '+p.availability+'] '+p.text);
+}
+function renderList(){
+  list.replaceChildren();
+  for(const g of groups){const b=button((g.snapshots[0].title||'Untitled')+' · '+g.snapshots.length,()=>select(g));b.className=key(g)===selected?'selected':'';list.append(b);}
+}
+function render(){
+  if(!model||!view)return;
+  const {data,group}=model,lookup=new Map(data.entities.map(e=>[e.id,e]));
+  const active=view.path==='merged'?data.active:data.paths[view.path]?.ids??data.active;
+  const q=view.query.toLowerCase().trim();
+  const all=active.map(id=>lookup.get(id)).filter(Boolean);
+  const filtered=all.filter(e=>(view.filter==='all'||kind(e.message)===view.filter||view.filter==='files'&&e.message.parts.some(p=>p.kind==='file'))&&(!q||JSON.stringify(e.message).toLowerCase().includes(q)));
+  const timeline=$('timeline');
+  timeline.replaceChildren();
+  for(const e of filtered.slice(0,view.limit)){
+    const m=e.message,section=element('section');section.dataset.event=e.id;
+    const head=element('div');head.className='event-head';
+    head.append(element('strong',m.role),element('small',m.createdAt??'Unknown time'),button('JSON',()=>inspect('Observed message',e)));
+    const body=element('div');
+    for(const p of m.parts)body.append(part(p));
+    if(kind(m)==='messages')section.append(head,body);
+    else {const d=element('details');d.open=view.expanded;d.append(element('summary',m.parts[0]?.kind+' · '+(m.parts[0]?.text??'').slice(0,120)),head,body);section.append(d);}
+    timeline.append(section);
+  }
+  $('shown').textContent=Math.min(filtered.length,view.limit)+' shown / '+filtered.length+' matching / '+all.length+' events · source order';
+  $('more').hidden=filtered.length<=view.limit;
+  $('expand').textContent=view.expanded?'Collapse activity':'Expand activity';
+  $('coverage').textContent=view.path==='merged'?'Derived merged view; coverage is not guaranteed. Original paths remain available.':('Original observed path · '+(group.snapshots.find(s=>s.digest===data.paths[view.path]?.digest)?.coverage.activePath??'unknown'));
+}
+function mount(){
+  const {data,group}=model;detail.replaceChildren(element('h2',data.title||'Untitled'));
+  const latest=group.snapshots[0];
+  detail.append(element('small','Observed versions: '+group.snapshots.length+' · latest coverage: '+JSON.stringify(latest.coverage)));
+  const coverage=element('p');coverage.id='coverage';
+  const controls=element('div');controls.className='controls';
+  const paths=element('select');paths.setAttribute('aria-label','Conversation path');
+  function option(value,label){const o=element('option',label);o.value=value;paths.append(o);}
+  option('merged','Merged conversation');
+  data.paths.forEach((p,i)=>option(String(i),p.label+' · '+p.digest.slice(0,8)));
+  paths.value=String(view.path);
+  paths.onchange=()=>{view.path=paths.value;view.limit=100;render();};
+  const filter=element('select');filter.setAttribute('aria-label','Event type');
+  for(const [value,label] of [['all','All'],['messages','Messages'],['tools','Tools'],['activity','Activity'],['files','Attachments']]){const o=element('option',label);o.value=value;filter.append(o);}
+  filter.value=view.filter;filter.onchange=()=>{view.filter=filter.value;view.limit=100;render();};
+  const local=element('input');local.type='search';local.placeholder='Search current path';local.value=view.query;local.oninput=()=>{view.query=local.value;view.limit=100;render();};
+  const expand=button('Expand activity',()=>{view.expanded=!view.expanded;render();});expand.id='expand';
+  const digest=()=>view.path==='merged'?latest.digest:data.paths[view.path].digest;
+  controls.append(paths,filter,local,expand,button('Archive JSON',()=>raw(digest())),button('Download original',()=>raw(digest(),true)));
+  const shown=element('p');shown.id='shown';const timeline=element('div');timeline.id='timeline';
+  const more=button('Show next 100',()=>{view.limit+=100;render();});more.id='more';
+  detail.append(controls,coverage,shown,timeline,more);render();
+}
+async function select(group,refresh=false){
+  const token=++selection,groupKey=key(group);selected=groupKey;renderList();
+  if(!refresh){view={path:'merged',query:'',filter:'all',limit:100,expanded:false};detail.textContent='Loading conversation…';}
+  try{
+    const source=group.source,data=await json('/api/conversation?provider='+encodeURIComponent(source.provider)+'&id='+encodeURIComponent(source.conversationId));
+    if(token!==selection)return;
+    if(refresh&&model&&view.path!=='merged'){
+      const old=model.data.paths[view.path];const i=data.paths.findIndex(p=>p.digest===old?.digest&&p.label===old?.label);
+      view.path=i<0?'merged':String(i);
     }
-    add('Active path',s.activePath);
-    for(const r of s.revisions){
-      paths.append(element('small','Revision '+r.anchorMessageId+' ('+r.coverage+')'));
-      r.paths.forEach((path,i)=>add('Observed version '+(i+1),path));
-    }
-    detail.append(paths,body);body.append(renderPath(s,s.activePath));
-  }catch(error){if(active===digest)detail.textContent=error.message;}
+    model={data,group};mount();
+  }catch(e){if(token===selection)detail.textContent=e.message;}
 }
 async function refresh(){
-  const request=++generation;
+  const token=++request;
   try{
     const data=await json('/api/list?q='+encodeURIComponent(search.value));
-    if(request!==generation)return;
+    if(token!==request)return;
     status.textContent=data.groups.length+' conversations; '+data.invalidFiles+' unreadable files';
-    const signature=JSON.stringify(data.groups);
-    if(signature===listSignature)return;
-    listSignature=signature;list.replaceChildren();
-    for(const group of data.groups){
-      list.append(element('h3',group.snapshots[0].title||'Untitled'));
-      for(const s of group.snapshots){
-        const button=element('button',s.sortTime+' ('+s.sortSource+')');
-        button.type='button';button.onclick=()=>select(s.digest);list.append(button);
-      }
-    }
-  }catch(error){if(request===generation)status.textContent=error.message;}
+    const next=JSON.stringify(data.groups);if(next===signature)return;
+    signature=next;groups=data.groups;renderList();
+    const group=groups.find(g=>key(g)===selected);
+    if(group&&model&&JSON.stringify(group.snapshots)!==JSON.stringify(model.group.snapshots))await select(group,true);
+    else if(!selected&&groups.length)await select(groups[0]);
+  }catch(e){if(token===request)status.textContent=e.message;}
 }
 async function poll(){await refresh();setTimeout(poll,2000);}
-search.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(refresh,300);});
+search.oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(refresh,300);};
 await poll();

@@ -39,18 +39,36 @@ export function matchRequest({url,method}) {
 const part=(kind,text='',language=null,availability='inline')=>({kind,text,language,availability});
 function visibleMessage(raw) {
   const role=raw.author?.role, meta=raw.metadata??{}, content=raw.content;
-  if(meta.is_visually_hidden_from_conversation===true||raw.recipient!=='all'||
-    !(role==='user'&&raw.channel==null||role==='assistant'&&raw.channel==='final'))return null;
-  if(['user_editable_context','model_editable_context','thoughts','reasoning_recap'].includes(content?.content_type))return null;
+  if(meta.is_visually_hidden_from_conversation===true||
+    ['user_editable_context','model_editable_context','thoughts','reasoning_recap'].includes(content?.content_type))return null;
+  const recipient=raw.recipient;
+  const toolCall=role==='assistant'&&typeof recipient==='string'&&recipient!=='all'&&
+    /^[a-zA-Z][\w.-]{0,120}\.[\w.-]+$/.test(recipient)&&['code','text'].includes(content?.content_type);
+  const toolResult=role==='tool'&&recipient==='all';
+  const commentary=role==='assistant'&&recipient==='all'&&raw.channel==='commentary';
+  if(!toolCall&&!toolResult&&!commentary&&!(recipient==='all'&&
+    (role==='user'&&raw.channel==null||role==='assistant'&&raw.channel==='final')))return null;
   const parts=[];
+  if(toolCall||toolResult){
+    const texts=typeof content?.text==='string'?[content.text]:Array.isArray(content?.parts)?content.parts.filter(p=>typeof p==='string'):[];
+    const tool=toolCall?recipient:typeof raw.author?.name==='string'?raw.author.name:'';
+    const kind=toolCall?'tool-call':'tool-result';
+    parts.push(part(kind,JSON.stringify({tool,contentType:content?.content_type??null,
+      text:texts.join('\n'),omitted:texts.length===0}),typeof content?.language==='string'?content.language:null,texts.length?'inline':'unavailable'));
+  }else
   if(['text','multimodal_text'].includes(content?.content_type)&&Array.isArray(content.parts)){
     for(const p of content.parts){
-      if(typeof p==='string')parts.push(part('markdown',p));
+      if(typeof p==='string')parts.push(part(commentary?'commentary':'markdown',p));
       else if(p?.content_type==='image_asset_pointer')parts.push(part('image','Image bytes not captured',null,'unavailable'));
       else parts.push(part('unsupported','Unsupported message part',null,'unavailable'));
     }
   }else parts.push(part('unsupported','Unsupported message content',null,'unavailable'));
-  if(Array.isArray(meta.attachments))for(const _ of meta.attachments)parts.push(part('file','Attachment bytes not captured',null,'unavailable'));
+  if(Array.isArray(meta.attachments))for(const a of meta.attachments){
+    if(!record(a))continue;
+    const attachment={id:typeof a.id==='string'?a.id:null,name:typeof a.name==='string'?a.name:null,
+      mime:typeof a.mime_type==='string'?a.mime_type:null,size:Number.isSafeInteger(a.size)&&a.size>=0?a.size:null};
+    parts.push(part('file',JSON.stringify(attachment),null,'reference-only'));
+  }
   if(Array.isArray(meta.content_references))for(const ref of meta.content_references){
     if(ref?.type==='hidden')continue;
     const kind=ref?.category==='code_block'?'code':ref?.category==='writing_block'?'writing-block':null;

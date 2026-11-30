@@ -1,9 +1,12 @@
 # Local transcript viewer
 
-Run from the repository root with Node.js 22 or later:
+Run from the repository root after installing workspace dependencies:
 
+    bun install --frozen-lockfile
     node product/apps/transcript-viewer/src/cli.mjs ~/Transcripts
 
-Open the printed loopback URL. The viewer reads validated v1 JSON snapshots recursively, groups by provider and conversation ID, and sorts by source update time, creation time, then export time. Search covers titles and text parts. The page polls for archive changes. The running viewer keeps a rebuildable file-identity index: unchanged snapshots are not repeatedly read, decoded or hashed. Search text is cached up to an approximate 64 MiB UTF-16 budget; searches still read uncached files when needed. It does not fetch remote assets or execute transcript markup.
+Bun builds the local browser bundle at server startup. The server binds to loopback and reads existing JSON archives without modifying them. It polls for new observations every two seconds. The merged view joins only overlapping ordered provider-message IDs; disconnected observations and revisions remain available as original paths. The latest observed content wins within an overlapping span. This is a derived view, not evidence that history is complete.
 
-The current renderer presents Markdown source as text, not rendered Markdown. Browser automation, large archive indexing performance, offline asset fidelity, and Firefox export integration remain unverified. Use a directory dedicated to transcripts.
+Search across the archive or within the selected path. Filter messages, tool events, activity, and attachment references. Inspect individual JSON records, expand activity, and download the exact original archive bytes. Markdown uses the workspace's existing GFM parser; archived HTML is inert text and links never navigate. Attachments show observed names, MIME types, and sizes. File bytes are not yet captured.
+
+No database migration is needed. The file-identity index avoids rereading unchanged files. The merged view is computed on demand. Large archive performance and real browser interaction need separate acceptance tests.

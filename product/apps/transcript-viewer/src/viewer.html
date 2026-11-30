@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Transcript Viewer</title><link rel="stylesheet" href="/viewer.css"><script type="module" src="/viewer.js"></script></head>
-<body><header><h1>Transcript Viewer</h1><label>Search transcripts <input type="search" id="search" maxlength="256"></label><p id="status" role="status"></p></header>
-<main><nav aria-label="Conversations" id="list"></nav><article id="detail" aria-label="Selected transcript">Select a snapshot.</article></main></body></html>
+<body><header><h1>Transcript Viewer</h1><label>Search archive <input type="search" id="search" maxlength="256"></label><span id="status" role="status"></span></header>
+<main><nav aria-label="Conversations" id="list"></nav><article id="detail" aria-label="Selected transcript">Select a conversation.</article></main>
+<dialog id="inspector"><header><strong id="inspector-title"></strong><button id="copy">Copy</button><button id="close">Close</button></header><pre id="raw" tabindex="0"></pre></dialog></body></html>

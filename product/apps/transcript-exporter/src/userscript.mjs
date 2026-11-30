@@ -108,7 +108,7 @@ if(!GM_info.isIncognito){
     const route=archive.route();
     const pending=await outbox.count();
     alert([
-      'Transcript Archive 0.2.2',
+      'Transcript Archive 0.3.0',
       'Conversation route: '+(route?'recognized':'not recognized'),
       'Message ID nodes: '+document.querySelectorAll('[data-message-id]').length,
       'Author role nodes: '+document.querySelectorAll('[data-message-author-role]').length,

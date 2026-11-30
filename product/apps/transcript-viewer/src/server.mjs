@@ -1,11 +1,26 @@
 import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
-import {createArchiveScanner,loadSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
+import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {mergeConversation} from './conversation.mjs';
+import {createArchiveScanner,loadArchive} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
-const js=await readFile(new URL('./viewer.js',import.meta.url),'utf8');
+let bundled;
+async function bundle(){
+  const dir=await mkdtemp(join(tmpdir(),'transcript-viewer-'));
+  try{
+    const out=join(dir,'viewer.js');
+    await promisify(execFile)('bun',['build',fileURLToPath(new URL('./viewer.js',import.meta.url)),'--target=browser','--format=esm','--outfile='+out],{timeout:30000});
+    return await readFile(out);
+  }finally{await rm(dir,{recursive:true,force:true});}
+}
 const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
 export async function startViewer(directory,port=0){
+  const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
   let current,tail=Promise.resolve();
   const scanner=createArchiveScanner(directory),scans=new Map();
   const reconcile=(query='')=>{
@@ -37,9 +52,25 @@ export async function startViewer(directory,port=0){
         const index=await reconcile(query);
         return send(200,'application/json',JSON.stringify({groups:index.groups,invalidFiles:index.invalidFiles}));
       }
-      if(url.pathname==='/api/snapshot'){
-        const snapshot=await loadSnapshot(current??await reconcile(),url.searchParams.get('id')??'');
-        return snapshot?send(200,'application/json',JSON.stringify(snapshot)):send(404,'text/plain','Not found');
+      if(url.pathname==='/api/archive'){
+        const digest=url.searchParams.get('id')??'';
+        if(!/^[a-f0-9]{64}$/.test(digest))return send(404,'text/plain','Not found');
+        let archive=await loadArchive(current??await reconcile(),digest);
+        if(!archive)archive=await loadArchive(await reconcile(),digest);
+        return archive?send(200,'application/json',archive.bytes):send(404,'text/plain','Not found');
+      }
+      if(url.pathname==='/api/conversation'){
+        const provider=url.searchParams.get('provider'),id=url.searchParams.get('id');
+        const index=await reconcile();
+        const group=index.groups.find(g=>g.source.provider===provider&&g.source.conversationId===id);
+        if(!group)return send(404,'text/plain','Not found');
+        const observations=[];
+        for(const {digest} of group.snapshots){
+          const archive=await loadArchive(index,digest);
+          if(!archive)throw new Error('Archive changed');
+          observations.push({digest,snapshot:archive.snapshot});
+        }
+        return send(200,'application/json',JSON.stringify(mergeConversation(observations)));
       }
       return send(404,'text/plain','Not found');
     }catch{return send(500,'text/plain','Archive unavailable or changed; refresh the list');}

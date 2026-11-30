@@ -9,7 +9,7 @@ const within=(root,path)=>{
   const rel=relative(root,path);
   return rel!=='..'&&!rel.startsWith('../')&&!rel.startsWith('..\\')&&!isAbsolute(rel);
 };
-async function readSnapshot(root,path){
+async function readArchive(root,path){
   const resolved=await realpath(path);
   if(!within(root,resolved)||resolved!==path)throw new Error('Path outside archive or symlink');
   const file=await open(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
@@ -27,7 +27,8 @@ async function readSnapshot(root,path){
     const after=await file.stat();
     if(offset!==stat.size||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)
       throw new Error('Archive changed during read');
-    return parseSnapshot(new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,offset)));
+    const bytes=buffer.subarray(0,offset);
+    return {bytes,snapshot:parseSnapshot(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};
   }finally{await file.close();}
 }
 export async function writeSnapshot(directory,snapshot){
@@ -43,7 +44,7 @@ export async function writeSnapshot(directory,snapshot){
   }
   async function existing(){
     try{await lstat(target);}catch(error){if(error.code==='ENOENT')return null;throw error;}
-    const old=await readSnapshot(root,target);
+    const {snapshot:old}=await readArchive(root,target);
     if(await semanticDigest(old)!==digest)throw new Error('Existing digest filename has different contents');
     // A concurrent writer may have linked the file but not yet synced the directory.
     await syncDirectory();
@@ -100,9 +101,9 @@ export function createArchiveScanner(directory,{maxTextBytes=64*1024*1024}={}){
         const key=fingerprint(stat);
         let entry=cache.get(path),match;
         if(!entry||entry.fingerprint!==key||needle&&entry.texts===null){
-          const snapshot=await readSnapshot(root,path),digest=await semanticDigest(snapshot);
+          const {snapshot}=await readArchive(root,path),digest=await semanticDigest(snapshot);
           if(fingerprint(await lstat(path,{bigint:true}))!==key)throw new Error('Archive changed during indexing');
-          const texts=[snapshot.title.toLowerCase(),...Object.values(snapshot.messages).flatMap(m=>m.parts.map(p=>p.text.toLowerCase()))];
+          const texts=[snapshot.title,snapshot.source.conversationId,...Object.entries(snapshot.messages).flatMap(([id,m])=>[id,m.providerId,m.role,m.parentProviderId??'',...m.parts.flatMap(p=>[p.kind,p.text,p.language??'',p.availability])])].map(t=>t.toLowerCase());
           const bytes=texts.reduce((n,text)=>n+text.length*2,0);
           const summary={digest,path,source:snapshot.source,title:snapshot.title,createdAt:snapshot.createdAt,
             updatedAt:snapshot.updatedAt,exportedAt:snapshot.exportedAt,coverage:snapshot.coverage};
@@ -132,10 +133,10 @@ export function createArchiveScanner(directory,{maxTextBytes=64*1024*1024}={}){
   };
 }
 export const scanArchive=(directory,query='')=>createArchiveScanner(directory)(query);
-export async function loadSnapshot(index,digest){
+export async function loadArchive(index,digest){
   if(!/^[a-f0-9]{64}$/.test(digest))return null;
   const entry=index.byDigest.get(digest);
   if(!entry)return null;
-  const snapshot=await readSnapshot(index.root,entry.path);
-  return await semanticDigest(snapshot)===digest?snapshot:null;
+  const archive=await readArchive(index.root,entry.path);
+  return await semanticDigest(archive.snapshot)===digest?archive:null;
 }

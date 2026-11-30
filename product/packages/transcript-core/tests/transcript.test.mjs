@@ -78,3 +78,20 @@ test('widgets and unavailable assets never retain opaque data',()=>{
   assert.ok(!JSON.stringify(s).includes('PRIVATE'));
   assert.equal(s.coverage.assets,'unavailable');
 });
+
+test('observed tool activity and attachment metadata retain content without private records',()=>{
+  const s=run([capture(payload([
+    msg(1,'user','question',{metadata:{attachments:[{id:'file-test',name:'report.txt',mime_type:'text/plain',size:12,private:'PRIVATE'}]}}),
+    msg(2,'assistant','',{channel:null,recipient:'example.search',content:{content_type:'code',language:'json',text:'{"query":"example"}'}}),
+    msg(3,'tool','',{channel:'commentary',author:{role:'tool',name:'example.search'},content:{content_type:'execution_output',text:'result'}}),
+    msg(4,'assistant','PRIVATE',{channel:null,content:{content_type:'thoughts',thoughts:['PRIVATE']}}),
+    msg(5,'assistant','progress',{channel:'commentary'}),
+    msg(6,'assistant','answer')
+  ]))]);
+  assert.deepEqual(visible(s).map(m=>m.parts[0].kind),['markdown','tool-call','tool-result','commentary','markdown']);
+  assert.equal(JSON.parse(visible(s)[0].parts[1].text).name,'report.txt');
+  assert.equal(JSON.parse(visible(s)[1].parts[0].text).text,'{"query":"example"}');
+  assert.equal(JSON.parse(visible(s)[2].parts[0].text).text,'result');
+  assert.ok(!JSON.stringify(s).includes('PRIVATE'));
+  assert.deepEqual(parseSnapshot(JSON.stringify(s)),s);
+});

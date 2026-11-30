@@ -1,0 +1,25 @@
+import {unified} from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
+import {toHast} from 'mdast-util-to-hast';
+const parser=unified().use(remarkParse).use(remarkGfm);
+const tags=new Set('p h1 h2 h3 h4 h5 h6 strong em del ul ol li blockquote pre code hr br table thead tbody tr th td sup section span input'.split(' '));
+export function renderMarkdown(document,source){
+  const tree=toHast(parser.parse(source),{allowDangerousHtml:true});
+  function render(node){
+    if(node.type==='text'||node.type==='raw')return document.createTextNode(node.value);
+    const fragment=document.createDocumentFragment();
+    if(node.type==='root'){for(const child of node.children)fragment.append(render(child));return fragment;}
+    if(node.type!=='element')return fragment;
+    if(node.tagName==='img')return document.createTextNode('[Image: '+(node.properties.alt||'unavailable')+']');
+    const tag=node.tagName==='a'?'span':node.tagName;
+    if(!tags.has(tag))return document.createTextNode('[Unsupported element: '+tag+']');
+    const el=document.createElement(tag);
+    if(node.tagName==='a'){el.className='reference';el.title=String(node.properties.href??'');}
+    if(tag==='input'){el.type='checkbox';el.checked=!!node.properties.checked;el.disabled=true;}
+    if(tag==='ol'&&Number.isSafeInteger(node.properties.start))el.start=node.properties.start;
+    for(const child of node.children??[])el.append(render(child));
+    return el;
+  }
+  return render(tree);
+}
