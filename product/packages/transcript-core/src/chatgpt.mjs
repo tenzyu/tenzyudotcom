@@ -16,10 +16,23 @@ export function matchRequest({url,method}) {
   if(u.origin!=='https://chatgpt.com'||u.username||u.password||u.hash||!m) return null;
   const kind=m[2]==='messages'?'history':m[2]==='versions'?'revision':'initial';
   const keys=kind==='revision'?['message_id']:['num_turns','include_has_versions',...(kind==='history'?['before']:[])];
-  for(const k of u.searchParams.keys()) if(!keys.includes(k)||u.searchParams.getAll(k).length!==1)return null;
-  const cursor=kind==='initial'?null:u.searchParams.get(kind==='history'?'before':'message_id');
+  // A userscript's Firefox sandbox can expose non-iterable DOM wrappers.
+  // Parse the primitive URL.search string, not a cross-realm URLSearchParams iterator.
+  const params=new Map();
+  try{
+    for(const pair of u.search.slice(1).split('&')){
+      if(!pair)continue;
+      const i=pair.indexOf('=');
+      const decode=value=>decodeURIComponent(value.replace(/\+/g,' '));
+      const key=decode(i<0?pair:pair.slice(0,i));
+      const value=decode(i<0?'':pair.slice(i+1));
+      if(!keys.includes(key)||params.has(key))return null;
+      params.set(key,value);
+    }
+  }catch{return null;}
+  const cursor=kind==='initial'?null:params.get(kind==='history'?'before':'message_id');
   if(kind!=='initial'&&!validId(cursor)) return null;
-  const turns=u.searchParams.get('num_turns'), versions=u.searchParams.get('include_has_versions');
+  const turns=params.get('num_turns')??null, versions=params.get('include_has_versions')??null;
   if(turns!==null&&!/^[1-9][0-9]{0,3}$/.test(turns)||versions!==null&&!['true','false'].includes(versions))return null;
   return {conversationId:m[1],kind,cursor};
 }

@@ -50,14 +50,14 @@ if(!GM_info.isIncognito){
       dirty=false;
       attempts++;
       if(!archive.route()){acquisition='Unsupported or non-conversation URL';return;}
-      if(!visibleNodes().length){acquisition='No visible message nodes';return;}
+      const hasDom=visibleNodes().length>0;
       if(generationActive()){acquisition='Waiting for generation to finish';schedule();return;}
       {
         const result=await archive.reconcile();
         if(result){queued++;acquisition='Queued '+result.coverage;void flush();}
-        else acquisition='No new snapshot (unchanged or navigation pending)';
+        else acquisition=archive.networkError()?'Network assembly rejected':hasDom?'No new snapshot (unchanged or navigation pending)':'No visible message nodes or new validated response';
         const session=archive.route();
-        if(!session||pagination===session||interaction||document.visibilityState!=='visible')return;
+        if(!hasDom||!session||pagination===session||interaction||document.visibilityState!=='visible')return;
         let cursor;
         try{cursor=archive.cursor();}catch{return;}
         if(cursor===undefined||cursor===null)return;
@@ -108,7 +108,7 @@ if(!GM_info.isIncognito){
     const route=archive.route();
     const pending=await outbox.count();
     alert([
-      'Transcript Archive 0.2.1',
+      'Transcript Archive 0.2.2',
       'Conversation route: '+(route?'recognized':'not recognized'),
       'Message ID nodes: '+document.querySelectorAll('[data-message-id]').length,
       'Author role nodes: '+document.querySelectorAll('[data-message-author-role]').length,
@@ -117,6 +117,7 @@ if(!GM_info.isIncognito){
       'Generation active: '+generationActive(),
       'Network tap ready: '+tapReady,
       'Observed responses: '+received,
+      'Network assembly: '+(archive.networkError()??'No rejection'),
       'Capture attempts: '+attempts,
       'Acquisition: '+acquisition,
       'Queued this page: '+queued,

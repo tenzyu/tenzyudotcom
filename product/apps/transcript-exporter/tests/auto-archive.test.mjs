@@ -95,3 +95,42 @@ test('empty outbox reports zero acknowledgements; only a real receipt counts',as
   assert.equal(await outbox.flush(),1);
   assert.equal(await outbox.flush(),0);
 });
+
+test('request matching does not depend on URLSearchParams iterator in a wrapped realm',async()=>{
+  const {matchRequest}=await import('../../../packages/transcript-core/src/chatgpt.mjs');
+  const base='https://chatgpt.com/backend-api/conversations/'+cid;
+  const descriptor=Object.getOwnPropertyDescriptor(URL.prototype,'searchParams');
+  Object.defineProperty(URL.prototype,'searchParams',{configurable:true,get(){throw new Error('Wrapped URLSearchParams unavailable');}});
+  try{
+    assert.deepEqual(matchRequest({url:base+'?num_turns=10&include_has_versions=true',method:'GET'}),{conversationId:cid,kind:'initial',cursor:null});
+    assert.equal(matchRequest({url:base+'?num_turns=10&num_turns=20',method:'GET'}),null);
+    assert.equal(matchRequest({url:base+'?unknown=true',method:'GET'}),null);
+    assert.equal(matchRequest({url:base+'?num_turns=%ZZ',method:'GET'}),null);
+    assert.equal(matchRequest({url:base+'/messages?before='+mid,method:'GET'}).cursor,mid);
+  }finally{Object.defineProperty(URL.prototype,'searchParams',descriptor);}
+});
+test('validated ordinary response is archived even when the DOM exposes no message attributes',async()=>{
+  const f=fixture();f.setRows([]);
+  const response={conversation_id:cid,title:'Fixture',current_node:mid,messages:[{id:mid,author:{role:'user'},channel:null,
+    recipient:'all',content:{content_type:'text',parts:['network only']},metadata:{}}],
+    page_info:{start_cursor:mid,end_cursor:mid,has_previous_page:false,has_next_page:false}};
+  const record={url:'https://chatgpt.com/backend-api/conversations/'+cid+'?num_turns=10',method:'GET',status:200,response:JSON.stringify(response)};
+  assert.equal(f.archive.receive(record),true);
+  await f.archive.reconcile();await f.archive.reconcile();
+  assert.equal(f.saved.length,1);
+  assert.equal(f.saved[0].capture.method,'observed-network');
+  assert.equal(f.saved[0].capture.freshness,'unverified');
+  assert.equal(f.saved[0].coverage.activePath,'observed-complete');
+  assert.equal(f.saved[0].messages.m0.parts[0].text,'network only');
+  f.navigate(other);assert.equal(f.archive.receive(record),false);
+  assert.equal(await f.archive.reconcile(),null);
+});
+test('network assembly rejects a mismatched response identity without DOM evidence',async()=>{
+  const f=fixture();f.setRows([]);
+  const record={url:'https://chatgpt.com/backend-api/conversations/'+cid,method:'GET',status:200,response:JSON.stringify({
+    conversation_id:other,messages:[],page_info:{}})};
+  assert.equal(f.archive.receive(record),true);
+  assert.equal(await f.archive.reconcile(),null);
+  assert.match(f.archive.networkError(),/identity mismatch/);
+  assert.equal(f.saved.length,0);
+});
