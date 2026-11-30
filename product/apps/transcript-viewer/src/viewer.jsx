@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useLayoutEffect,useMemo,useRef,memo} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Archive,Search,ChevronDown,ChevronRight,PanelLeft,FileText,Download,Copy,Code2,Braces,Paperclip,ExternalLink,ArrowDown,Activity,Clock,Check,Upload,X,MessageSquare,AlertCircle} from 'lucide-react';
+import {Archive,Search,ChevronDown,ChevronRight,PanelLeft,FileText,Download,Copy,Code2,Braces,Paperclip,ExternalLink,ArrowDown,Activity,Clock,Upload,X,MessageSquare,AlertCircle} from 'lucide-react';
 import {renderMarkdown} from './markdown.mjs';
 import {eventKind,partData,toolLabel,timelineRows,activitySummary} from './timeline.mjs';
 
@@ -30,6 +30,7 @@ function Attachment({part,entry,index,source,inspect}){
   const canAttach=part.availability==='reference-only'&&typeof data.id==='string'&&/^file[-_][A-Za-z0-9_-]{1,128}$/.test(data.id)&&typeof data.name==='string'&&!!data.name;
   async function retrieve(){setBusy(true);setStatus('');try{download(await (await api(url)).blob(),data.name||'attachment');setStatus('Saved to Downloads.');}catch(e){setStatus('Not archived. Download in ChatGPT, then attach the local file.');}finally{setBusy(false)}}
   async function attach(e){const selected=e.target.files?.[0];e.target.value='';if(!selected)return;setBusy(true);setStatus('');try{
+    if(selected.size>64*1024*1024)throw Error('File exceeds the 64 MiB archive limit.');
     if(data.size!=null&&selected.size!==data.size)throw Error('Size differs from the observed file.');
     await api(url,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Transcript-Attachment':'1'},body:selected});setStatus('Archived. Available for download.');
   }catch(e){setStatus(e.message)}finally{setBusy(false)}}
@@ -40,10 +41,9 @@ function Attachment({part,entry,index,source,inspect}){
 }
 function Parts({entry,source,inspect}){
   return entry.message.parts.map((p,i)=>{
-    const data=partData(p);
     if(p.kind==='file')return <Attachment key={i} part={p} entry={entry} index={i} source={source} inspect={inspect}/>;
     if(['markdown','commentary','writing-block'].includes(p.kind))return <Markdown key={i} text={p.text}/>;
-    if(p.kind==='tool-call'||p.kind==='tool-result')return <div className="tool-payload" key={i}><div className="label">{p.kind==='tool-call'?'Input':'Output'}{data?.omitted?' · Partial or omitted':''}{p.availability!=='inline'?' · '+p.availability:''}</div><Pretty text={typeof data?.text==='string'?data.text:p.text}/></div>;
+    if(p.kind==='tool-call'||p.kind==='tool-result'){const data=partData(p);return <div className="tool-payload" key={i}><div className="label">{p.kind==='tool-call'?'Input':'Output'}{data?.omitted?' · Partial or omitted':''}{p.availability!=='inline'?' · '+p.availability:''}</div><Pretty text={typeof data?.text==='string'?data.text:p.text}/></div>;}
     if(p.kind==='code')return <div key={i}><div className="label">{p.language||'Code'}</div><pre className="payload">{p.text}</pre></div>;
     return <div className="missing" key={i}><AlertCircle size={14}/>{p.kind} · {p.availability} · {p.text}</div>;
   });
@@ -84,10 +84,10 @@ function App(){
   const groupRef=useRef(group);groupRef.current=group;
   const modelRef=useRef(model);modelRef.current=model;
   const inspect=(title,data)=>setInspection({title,text:typeof data==='string'?data:JSON.stringify(data,null,2)});
-  function choose(g){setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
+  function choose(g){if(key(g)===selected)return;setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
   useEffect(()=>{
     let live=true,timer;
-    async function poll(){try{const d=await json('/api/list');if(live){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old??(d.groups[0]?key(d.groups[0]):null));}}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
+    async function poll(){try{const d=await json('/api/list');if(live){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
     void poll();return()=>{live=false;clearTimeout(timer)};
   },[]);
   useEffect(()=>{
@@ -99,12 +99,12 @@ function App(){
   useEffect(()=>{
     if(!selected||!signature)return;
     let live=true;const g=groupRef.current;
-    if(!modelRef.current||modelRef.current.key!==selected)setLoading(true);
+    if(!modelRef.current||modelRef.current.key!==selected){setLoading(true);follow.current=true;}
     json(convURL(g)).then(data=>{if(live){setModel({key:selected,data});setError('');setLoading(false);setPath(old=>old==='merged'||data.paths.some(p=>pathKey(p)===old)?old:'merged');}},e=>{if(live){setError(e.message);setLoading(false);}});
     return()=>{live=false};
   },[selected,signature]);
   async function openOriginal(digest){
-    const g=groupRef.current,identity=selected;try{const s=await json(archiveURL(digest));if(key(groupRef.current??{})!==identity)return;
+    const g=groupRef.current,identity=selected;try{const s=await json(archiveURL(digest));if(!groupRef.current||key(groupRef.current)!==identity)return;
       const entities=Object.entries(s.messages).map(([id,message])=>({id,message,observations:[{digest,messageId:id}]}));
       const paths=[{digest,label:'Active path',ids:s.activePath,exportedAt:s.exportedAt},...s.revisions.flatMap(r=>r.paths.map((ids,i)=>({digest,label:'Revision '+r.anchorMessageId+' / '+(i+1),ids,exportedAt:s.exportedAt})))];
       setModel({key:identity,data:{title:s.title,source:g.source,entities,paths,active:s.activePath}});setPath(pathKey(paths[0]));setError('');setLimit(60);follow.current=true;

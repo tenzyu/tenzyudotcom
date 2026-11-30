@@ -22,7 +22,7 @@ const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
 export async function startViewer(directory,port=0){
   const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
-  let current,tail=Promise.resolve(),cached=null,projectionTail=Promise.resolve();
+  let current,tail=Promise.resolve(),cached=null,projectionTail=Promise.resolve(),uploadActive=false;
   const scanner=createArchiveScanner(directory),scans=new Map();
   const reconcile=(query='')=>{
     if(scans.has(query))return scans.get(query);
@@ -96,11 +96,15 @@ export async function startViewer(directory,port=0){
           const cap=64*1024*1024,declared=Number(req.headers['content-length']);
           if(!Number.isSafeInteger(declared)||declared<0||declared>cap)return send(413,'text/plain','Invalid attachment length (64 MiB limit)');
           if(reference.size!==null&&declared!==reference.size)return send(400,'text/plain','Attachment size differs from observed metadata');
-          const chunks=[];let length=0;
-          for await(const chunk of req){length+=chunk.length;if(length>declared||length>cap)return send(413,'text/plain','Attachment too large');chunks.push(chunk);}
-          if(length!==declared)return send(400,'text/plain','Incomplete attachment');
-          try{return send(200,'application/json',JSON.stringify(await attachBytes(directory,reference,Buffer.concat(chunks,length))));}
-          catch(error){return send(409,'text/plain','Could not associate attachment: '+(error.message==='Attachment association conflict'?'conflicting file':'storage rejected file'));}
+          if(uploadActive)return send(429,'text/plain','Another attachment is being archived; retry');
+          uploadActive=true;
+          try{
+            const bytes=Buffer.alloc(declared);let length=0;
+            for await(const chunk of req){if(length+chunk.length>declared)return send(413,'text/plain','Attachment too large');chunk.copy(bytes,length);length+=chunk.length;}
+            if(length!==declared)return send(400,'text/plain','Incomplete attachment');
+            return send(200,'application/json',JSON.stringify(await attachBytes(directory,reference,bytes)));
+          }catch(error){return send(409,'text/plain','Could not associate attachment: '+(error.message==='Attachment association conflict'?'conflicting file':'storage rejected file'));}
+          finally{uploadActive=false;}
         }
         const bytes=reference&&await loadAttachment(directory,reference);
         if(!bytes)return send(404,'text/plain','Attachment bytes not archived');

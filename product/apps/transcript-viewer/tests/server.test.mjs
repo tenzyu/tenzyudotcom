@@ -4,7 +4,6 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {request} from 'node:http';
-import {attachmentReference,attachFile} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {writeSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
 import {startViewer} from '../src/server.mjs';
 const snapshot=(id,conversationId,title)=>({schemaVersion:1,id,source:{provider:'test',conversationId},title,createdAt:null,updatedAt:null,exportedAt:'2026-01-01T00:00:00.000Z',capture:{method:'visible-dom',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages:{m0:{providerId:'1',role:'user',createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text:'日本語 <script>unsafe</script>',language:null,availability:'inline'}]}},activePath:['m0'],revisions:[]});
@@ -40,8 +39,7 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   assert.equal(refreshed.entities.find(e=>e.id===refreshed.active[0]).message.parts[0].text,'new text');
   const attached=snapshot('4','d','File');
   attached.messages.m0.parts.push({kind:'file',language:null,availability:'reference-only',text:JSON.stringify({id:'file-test',name:'sample.bin',size:3,mime:'application/octet-stream'})});
-  const record=await writeSnapshot(dir,attached),file=join(dir,'sample.bin');
-  await writeFile(file,Buffer.from([0,255,1]));
+  const record=await writeSnapshot(dir,attached);
   const url=base+'/api/attachment?id='+record.digest+'&message=m0&part=1';
   assert.equal((await fetch(url)).status,404);
   const upload={method:'POST',headers:{origin:base,'x-transcript-attachment':'1','content-type':'application/octet-stream'},body:Buffer.from([0,255,1])};

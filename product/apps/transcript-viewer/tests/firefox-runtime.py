@@ -1,0 +1,103 @@
+"""Real Firefox acceptance for the local viewer. Fixtures contain synthetic data only."""
+import json
+from pathlib import Path
+import select
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+CID = "00000000-0000-4000-8000-000000000009"
+TIME = "2026-01-01T00:00:00.000Z"
+
+def until(fn, label, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if fn():
+            return
+        time.sleep(.1)
+    raise AssertionError(label)
+
+def part(kind, text, availability="inline"):
+    return dict(kind=kind,text=text,language=None,availability=availability)
+
+def msg(role, *parts):
+    return dict(providerId="",role=role,createdAt=TIME,parentProviderId=None,hasVersions=False,parts=parts)
+
+def fixture(updated=False):
+    rows = [
+        msg("user",part("markdown","Fixture prompt"),part("file",json.dumps(dict(id="file-test",name="sample.bin",mime="application/octet-stream",size=3)),"reference-only")),
+        msg("assistant",part("tool-call",json.dumps(dict(tool="api_tool.call_tool",contentType="code",text=json.dumps(dict(path="/GitHub/link_fixture/fetch_file")),omitted=False)))),
+        msg("tool",part("tool-result",json.dumps(dict(tool="api_tool.call_tool",contentType="code",text="Fixture result",omitted=False)))),
+        msg("assistant",part("markdown","**Fixture answer**\n\n| Name | Value |\n| --- | --- |\n| Test | Pass |"))
+    ]
+    if updated:
+        rows.append(msg("assistant",part("markdown","New observed message")))
+    messages = {}
+    for i,m in enumerate(rows):
+        m["providerId"] = str(i)
+        messages["m"+str(i)] = m
+    return dict(schemaVersion=1,id="updated" if updated else "first",source=dict(provider="chatgpt",conversationId=CID),title="Fixture thread",createdAt=TIME,updatedAt="2026-01-02T00:00:00.000Z" if updated else TIME,exportedAt="2026-01-02T00:00:00.000Z" if updated else TIME,capture=dict(method="observed-network",freshness="unverified",rawRecordCount=len(rows)),coverage=dict(activePath="observed-complete",revisions="not-loaded",assets="unavailable"),messages=messages,activePath=list(messages),revisions=[])
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="transcript-viewer-") as tmp:
+        tmp=Path(tmp)
+        (tmp/"first.json").write_text(json.dumps(fixture()))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0)); port=sock.getsockname()[1]
+        driver=subprocess.Popen(["geckodriver","--host","127.0.0.1","--port",str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        server=subprocess.Popen(["node",str(ROOT/"src/cli.mjs"),str(tmp)],stdout=subprocess.PIPE,text=True)
+        session=None
+        def request(method,path,body=None):
+            req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,data=json.dumps(body).encode() if body is not None else None,method=method,headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req,timeout=30) as res:return json.load(res)["value"]
+        def ready():
+            try:return request("GET","/status").get("ready")
+            except OSError:return False
+        try:
+            if not select.select([server.stdout],[],[],35)[0]:raise AssertionError("Viewer startup timeout")
+            url=server.stdout.readline().strip()
+            assert url.startswith("http://127.0.0.1:"),url
+            until(ready,"geckodriver not ready")
+            created=request("POST","/session",{"capabilities":{"alwaysMatch":{"browserName":"firefox","moz:firefoxOptions":{"args":["-headless"],"prefs":{"network.proxy.type":0}}}}})
+            session="/session/"+created["sessionId"]
+            request("POST",session+"/window/rect",{"width":1366,"height":768})
+            request("POST",session+"/url",{"url":url})
+            def js(script):return request("POST",session+"/execute/sync",{"script":script,"args":[]})
+            until(lambda:js("return document.querySelector('.markdown strong')?.textContent==='Fixture answer'"),"rendered answer")
+            assert js("return document.querySelectorAll('.work-group').length") == 1
+            assert js("return document.querySelectorAll('.tool-detail').length") == 0
+            assert js("return document.querySelector('.work-toggle').textContent.includes('1 tool call')") 
+            js("document.querySelector('.work-toggle').click()")
+            until(lambda:js("return document.querySelector('.tool-toggle')?.textContent.includes('GitHub / fetch_file')"),"tool operation label")
+            js("document.querySelectorAll('.tool-toggle')[1].click()")
+            until(lambda:js("return document.querySelector('.payload')?.textContent==='Fixture result'"),"lazy output")
+            js("document.querySelector('.message-actions button:last-child').click()")
+            until(lambda:js("return document.querySelector('dialog').open"),"inspector")
+            js("document.querySelector('.inspector-head button:last-child').click()")
+            js("Array.from(document.querySelectorAll('.filter-tabs button')).find(b=>b.textContent==='Reading').click()")
+            until(lambda:js("return !document.querySelector('.work-group')"),"reading mode")
+            js("Array.from(document.querySelectorAll('.filter-tabs button')).find(b=>b.textContent==='All').click()")
+            until(lambda:js("return !!document.querySelector('.work-group')"),"all mode")
+            # Explicit local file selection. No automatic provider fetch.
+            sample=tmp/"sample.bin";sample.write_bytes(bytes([0,255,1]))
+            element=request("POST",session+"/element",{"using":"css selector","value":"input[type=file]"})
+            eid=element["element-6066-11e4-a52e-4f735466cecf"]
+            request("POST",session+"/element/"+eid+"/value",{"text":str(sample)})
+            until(lambda:js("return document.querySelector('.file-status')?.textContent.includes('Archived.')"),"attachment archive")
+            (tmp/"second.json").write_text(json.dumps(fixture(True)))
+            until(lambda:js("return document.body.textContent.includes('New observed message')"),"live update")
+            assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
+            print(json.dumps({"firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
+        finally:
+            if session:
+                try:request("DELETE",session)
+                except Exception:pass
+            for proc in (server,driver):
+                proc.terminate()
+                try:proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+if __name__=="__main__":
+    main()
