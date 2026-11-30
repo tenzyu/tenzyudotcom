@@ -31,7 +31,7 @@ UMask=0077
 WantedBy=default.target
 `;
 await writeFile(join(unitDir,'transcript-receiver.service'),unit,{mode:0o600});
-for(const args of [['daemon-reload'],['enable','--now','transcript-receiver.service']]){
+for(const args of [['daemon-reload'],['enable','transcript-receiver.service'],['restart','transcript-receiver.service']]){
   const result=spawnSync('systemctl',['--user',...args],{stdio:'inherit'});
   if(result.error||result.status!==0)throw result.error??new Error('systemctl failed: '+args.join(' '));
 }

@@ -55,3 +55,24 @@ test('navigation through a non-conversation retains previous DOM ownership fence
   assert.equal(f.saved.length,2);
   assert.equal(f.saved[1].source.conversationId,other);
 });
+
+test('enqueue during an in-flight flush is drained without a timer tick',async()=>{
+  const f=fixture();await f.archive.reconcile();const first=f.saved[0];
+  f.setRows([row(mid,'second')]);await f.archive.reconcile();const second=f.saved[1];
+  const storage=new Map(),sent=[];
+  let entered,release;
+  const started=new Promise(resolve=>{entered=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  const outbox=createOutbox({get:async(k,d)=>storage.get(k)??d,set:async(k,v)=>storage.set(k,v),
+    remove:async k=>storage.delete(k),keys:async()=>[...storage.keys()],
+    deliver:async body=>{
+      const snapshot=JSON.parse(body);sent.push(snapshot);
+      if(sent.length===1){entered();await gate;}
+      return {ok:true,digest:await semanticDigest(snapshot)};
+    }});
+  await outbox.enqueue(first);
+  const flush=outbox.flush();await started;
+  await outbox.enqueue(second);const again=outbox.flush();release();
+  await Promise.all([flush,again]);
+  assert.equal(sent.length,2);assert.equal(await outbox.count(),0);
+});
