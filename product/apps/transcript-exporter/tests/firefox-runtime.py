@@ -202,7 +202,44 @@ def main():
                     assert result.get("ok"),result
                     saved=until(lambda:list(native.glob("*.json")),"native snapshot")
                     assert json.loads(saved[0].read_text())["capture"]["method"]=="observed-network"
-                    print(json.dumps({"firefox":created["capabilities"].get("browserVersion"),"visibleJson":"pass","derivedHtml":"pass","observedNetwork":"pass","automaticHistory":"pass","nativeMessaging":"pass"}))
+                    # Exercise the actual userscript bundle and DOM/network observer with
+                    # a synthetic manager API. Receiver HTTP is separately tested by Node.
+                    request("POST",session+"/url",{"url":origin+"/c/"+CID})
+                    until(lambda:js("return document.querySelectorAll('.transcript-export-controls button').length===2"),"userscript fixture ready")
+                    user=(ROOT/"dist/transcript-exporter.user.js").read_text().replace("https://chatgpt.com",origin)
+                    shim="""
+                    window.fixtureArchive={sent:[],store:new Map([['receiver-token','a'.repeat(64)]])};
+                    const archive=window.fixtureArchive;
+                    window.GM_info={isIncognito:false};
+                    window.GM={getValue:async(k,d)=>archive.store.get(k)??d,setValue:async(k,v)=>archive.store.set(k,v),
+                      deleteValue:async k=>archive.store.delete(k),listValues:async()=>[...archive.store.keys()]};
+                    window.GM_registerMenuCommand=()=>{};
+                    window.GM_addElement=(tag,attrs)=>{const el=document.createElement(tag);Object.assign(el,attrs);document.head.append(el);return el;};
+                    const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?
+                      '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
+                    window.GM_xmlhttpRequest=async opts=>{
+                      const snapshot=JSON.parse(opts.data),{id,exportedAt,...payload}=snapshot;
+                      const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable(payload)));
+                      const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+                      archive.sent.push(snapshot);opts.onload({status:200,responseText:JSON.stringify({ok:true,digest})});
+                    };
+                    """
+                    js(shim+"\\n"+user)
+                    data=request("POST",session+"/execute/async",{"script":"const done=arguments[arguments.length-1];fetch(arguments[0],{cache:'no-store'}).then(r=>r.text()).then(done,e=>done(String(e)));","args":[origin+"/backend-api/conversations/"+CID]})
+                    assert data==BODY.decode()
+                    until(lambda:js("return window.fixtureArchive.sent.length===1"),"automatic userscript capture")
+                    first=js("return window.fixtureArchive.sent[0]")
+                    assert first["coverage"]["activePath"]=="observed-complete",first
+                    js("document.querySelector('[data-message-id]').append(' updated')")
+                    until(lambda:js("return window.fixtureArchive.sent.length===2"),"automatic update")
+                    second=js("return window.fixtureArchive.sent[1]")
+                    assert "updated" in second["messages"]["m0"]["parts"][0]["text"],second
+                    assert second["coverage"]["activePath"]=="partial",second
+                    js("document.querySelector('[data-message-id]').append(document.createElement('span'))")
+                    time.sleep(1.2)
+                    assert js("return window.fixtureArchive.sent.length") == 2
+                    until(lambda:js("return [...window.fixtureArchive.store.keys()].filter(k=>k.startsWith('pending:')).length===0"),"outbox acknowledgement")
+                    print(json.dumps({"firefox":created["capabilities"].get("browserVersion"),"visibleJson":"pass","derivedHtml":"pass","observedNetwork":"pass","automaticHistory":"pass","nativeMessaging":"pass","userscriptFixture":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1000:]);raise
                 finally:

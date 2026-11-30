@@ -1,0 +1,49 @@
+import {matchRequest} from '../../../packages/transcript-core/src/chatgpt.mjs';
+import {conversationId} from './capture.mjs';
+
+export const CAPTURE_EVENT='tenzyu:transcript-response:v1';
+const MAX=20*1024*1024;
+async function boundedText(response){
+  const reader=response.body?.getReader();
+  if(!reader)return null;
+  const decoder=new TextDecoder('utf-8',{fatal:true});
+  const chunks=[];
+  let size=0;
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)return chunks.join('')+decoder.decode();
+      size+=value.byteLength;
+      if(size>MAX)return null;
+      chunks.push(decoder.decode(value,{stream:true}));
+    }
+  }finally{
+    // A tee branch can wait for the other consumer; never wait on cancel.
+    void reader.cancel().catch(()=>{});
+  }
+}
+export function observeFetch(page,emit){
+  const original=page.fetch;
+  let inflight=0;
+  function observed(...args){
+    const result=Reflect.apply(original,this,args);
+    try{
+      const input=args[0],init=args[1];
+      const url=new URL(typeof input==='string'||input instanceof URL?input:input.url,page.location.href).href;
+      const method=String(init?.method??input?.method??'GET').toUpperCase();
+      const match=matchRequest({url,method});
+      if(!match||inflight>=4)return result;
+      inflight++;
+      void result.then(async response=>{
+        if(response.status!==200||response.redirected||response.url!==url||
+           conversationId(page.location.href)!==match.conversationId)return;
+        const body=await boundedText(response.clone());
+        if(body!==null&&conversationId(page.location.href)===match.conversationId)
+          emit({url,method,status:200,response:body});
+      }).catch(()=>{}).finally(()=>{inflight--;});
+    }catch{}
+    return result;
+  }
+  page.fetch=observed;
+  return ()=>{if(page.fetch===observed)page.fetch=original;};
+}

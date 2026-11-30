@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAutoArchive} from '../src/auto-archive.mjs';
+import {createOutbox} from '../src/archive-outbox.mjs';
+import {semanticDigest} from '../../../packages/transcript-core/src/index.mjs';
+const cid='00000000-0000-4000-8000-000000000009',other='00000000-0000-4000-8000-000000000008';
+const mid='00000000-0000-4000-8000-000000000001';
+const row=(id,text)=>({id,role:'user',parts:[{kind:'markdown',text,language:null,availability:'inline'}]});
+function fixture(){
+  let url='https://chatgpt.com/c/'+cid,rows=[row(mid,'one')],saved=[];
+  const archive=createAutoArchive({url:()=>url,read:()=>({conversationId:url.split('/').at(-1),title:'Fixture',rows}),
+    enqueue:async s=>{saved.push(s);return semanticDigest(s);}});
+  return {archive,saved,setRows:v=>{rows=v;},navigate:id=>{url='https://chatgpt.com/c/'+id;}};
+}
+test('opening, unchanged rendering, and same-ID text update create only distinct versions',async()=>{
+  const f=fixture();
+  await f.archive.reconcile();await f.archive.reconcile();
+  f.setRows([row(mid,'two')]);await f.archive.reconcile();await f.archive.reconcile();
+  assert.deepEqual(f.saved.map(s=>s.messages.m0.parts[0].text),['one','two']);
+  assert.ok(f.saved.every(s=>s.coverage.activePath==='partial'));
+});
+test('SPA navigation never assigns known old message IDs to new conversation',async()=>{
+  const f=fixture();await f.archive.reconcile();f.navigate(other);
+  assert.equal(await f.archive.reconcile(),null);
+  f.setRows([row('new','new chat')]);await f.archive.reconcile();
+  assert.deepEqual(f.saved.map(s=>s.source.conversationId),[cid,other]);
+});
+test('ordinary initial response produces complete network snapshot, later DOM update remains partial',async()=>{
+  const f=fixture();
+  const response={conversation_id:cid,title:'Fixture',current_node:mid,messages:[{id:mid,author:{role:'user'},channel:null,
+    recipient:'all',content:{content_type:'text',parts:['one']},metadata:{}}],
+    page_info:{start_cursor:mid,end_cursor:mid,has_previous_page:false,has_next_page:false}};
+  assert.equal(f.archive.receive({url:'https://chatgpt.com/backend-api/conversations/'+cid,method:'GET',status:200,response:JSON.stringify(response)}),true);
+  await f.archive.reconcile();await f.archive.reconcile();
+  f.setRows([row(mid,'edited')]);await f.archive.reconcile();
+  assert.deepEqual(f.saved.map(s=>s.coverage.activePath),['observed-complete','partial']);
+  assert.deepEqual(f.saved.map(s=>s.messages.m0.parts[0].text),['one','edited']);
+});
+test('outbox retains failed delivery across recreation, drops only acknowledged content, deduplicates',async()=>{
+  const f=fixture();await f.archive.reconcile();const snapshot=f.saved[0];
+  const storage=new Map();
+  const options={get:async(k,d)=>storage.get(k)??d,set:async(k,v)=>storage.set(k,v),remove:async k=>storage.delete(k),keys:async()=>[...storage.keys()]};
+  const failed=createOutbox({...options,deliver:async()=>{throw Error('offline');}});
+  await failed.enqueue(snapshot);await failed.enqueue({...snapshot,id:'different'});
+  assert.equal(await failed.count(),1);await assert.rejects(failed.flush(),/offline/);
+  const restarted=createOutbox({...options,deliver:async body=>({ok:true,digest:await semanticDigest(JSON.parse(body))})});
+  await restarted.flush();assert.equal(await restarted.count(),0);
+});
+
+test('navigation through a non-conversation retains previous DOM ownership fence',async()=>{
+  const f=fixture();await f.archive.reconcile();
+  f.navigate('home');assert.equal(await f.archive.reconcile(),null);
+  f.navigate(other);assert.equal(await f.archive.reconcile(),null);
+  f.setRows([row('other-message','new')]);await f.archive.reconcile();
+  assert.equal(f.saved.length,2);
+  assert.equal(f.saved[1].source.conversationId,other);
+});

@@ -2,7 +2,30 @@
 
 A Firefox extension for local, portable conversation snapshots. JSON is the canonical format; HTML is an inert projection. No private API requests are issued by the extension.
 
-## Install
+## Automatic archive (userscript preview)
+
+Build from the repository root:
+
+    bun nx run transcript-exporter:build
+
+Install `product/apps/transcript-exporter/dist/transcript-exporter.user.js` once in Tampermonkey or Violentmonkey. Initialize a local receiver token, and start the receiver:
+
+    node product/apps/transcript-exporter/scripts/receiver.mjs --init-token
+    node product/apps/transcript-exporter/scripts/install-receiver-service.mjs ~/Transcripts
+
+The second command installs and starts a systemd user service (Linux). On other systems, start `node product/apps/transcript-exporter/scripts/receiver.mjs ~/Transcripts` with your local login service manager. Keep the checkout and Node executable at stable paths; on NixOS rerun the installer after changing the Node store path. To disable the service, run `systemctl --user disable --now transcript-receiver.service`.
+
+Enter the token once using the userscript manager menu **Pair local transcript archive**. Keep the token private. The receiver binds only to 127.0.0.1:17383; do not expose the port. No per-conversation startup or export click is required. The userscript queues validated snapshots in script-private storage until the receiver acknowledges a durable write. It never sends transcripts to an external service.
+
+Opening or updating a conversation triggers capture after the rendered messages settle. If page-world fetch observation is available, ordinary conversation responses are assembled and archived, and an idle page can request older pages via normal UI scrolling. User interaction interrupts pagination. If network observation is missing, only visible DOM coverage is saved; no direct ChatGPT API requests are issued. Revision completeness, same-ID DOM updates, injection timing and live ChatGPT compatibility need real-browser validation. Partial DOM snapshots remain distinct from observed complete snapshots; identical semantic snapshots are deduplicated at the receiver.
+
+The existing viewer reads the same archive directory:
+
+    node product/apps/transcript-viewer/src/cli.mjs ~/Transcripts
+
+Use the userscript menu to view pending count or retry delivery. A full outbox or receiver error is reported in that menu. Do not remove the script before draining pending snapshots; disable manager sync for private archive data.
+
+## Firefox baseline install
 
 Run from the repository root:
 
