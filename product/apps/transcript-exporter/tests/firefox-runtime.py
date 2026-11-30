@@ -52,7 +52,7 @@ def main():
                     main.addEventListener('scroll',async()=>{
                       if(main.scrollTop!==0||loading)return;
                       loading=true;
-                      const page=await fetch('/backend-api/conversations/'''+CID+'''/messages?before='''+MID+''',{cache:'no-store'}).then(r=>r.json());
+                      const page=await fetch("/backend-api/conversations/'''+CID+'''/messages?before='''+MID+'''",{cache:'no-store'}).then(r=>r.json());
                       const older=document.createElement('div');
                       older.dataset.messageId=page.messages[0].id;
                       older.dataset.messageAuthorRole='user';
