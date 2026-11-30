@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {mergeConversation} from './conversation.mjs';
+import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {createArchiveScanner,loadArchive} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
@@ -22,7 +22,7 @@ const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
 export async function startViewer(directory,port=0){
   const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
-  let current,tail=Promise.resolve(),cached=null;
+  let current,tail=Promise.resolve(),cached=null,projectionTail=Promise.resolve();
   const scanner=createArchiveScanner(directory),scans=new Map();
   const reconcile=(query='')=>{
     if(scans.has(query))return scans.get(query);
@@ -30,6 +30,29 @@ export async function startViewer(directory,port=0){
     scans.set(query,result);tail=result.catch(()=>{});
     return result;
   };
+  function project(index,group){
+    const work=projectionTail.then(async()=>{
+      const ordered=[...group.snapshots].sort((a,b)=>Date.parse(a.exportedAt)-Date.parse(b.exportedAt)||a.digest.localeCompare(b.digest));
+      const keys=ordered.map(s=>JSON.stringify([s.digest,s.exportedAt]));
+      const identity=JSON.stringify(group.source);
+      const reusable=cached?.identity===identity&&cached.keys.length<=keys.length&&cached.keys.every((key,i)=>key===keys[i]);
+      if(reusable&&cached.keys.length===keys.length)return cached.body;
+      const projection=reusable?cached.projection:createConversationProjection();
+      const offset=reusable?cached.keys.length:0;
+      cached=null;
+      for(const {digest} of ordered.slice(offset)){
+        const archive=await loadArchive(index,digest);
+        if(!archive)throw new Error('Archive changed');
+        projection.append({digest,snapshot:archive.snapshot});
+      }
+      const body=JSON.stringify(projection.value());
+      if(Buffer.byteLength(body)>128*1024*1024)throw new ProjectionLimit('Conversation exceeds merge budget');
+      if(Buffer.byteLength(body)<=32*1024*1024)cached={identity,keys,projection,body};
+      return body;
+    });
+    projectionTail=work.catch(()=>{});
+    return work;
+  }
   const server=createServer(async(req,res)=>{
     const host='127.0.0.1:'+server.address().port;
     const send=(code,type,data,extra={})=>{
@@ -74,21 +97,11 @@ export async function startViewer(directory,port=0){
         const index=await reconcile();
         const group=index.groups.find(g=>g.source.provider===provider&&g.source.conversationId===id);
         if(!group)return send(404,'text/plain','Not found');
-        const signature=group.snapshots.map(s=>s.digest).join(':');
-        const cacheKey=JSON.stringify([provider,id,signature]);
-        if(cached?.key===cacheKey)return send(200,'application/json',cached.body);
-        const observations=[];
-        let bytes=0;
-        for(const {digest} of group.snapshots){
-          const archive=await loadArchive(index,digest);
-          if(!archive)throw new Error('Archive changed');
-          bytes+=archive.bytes.length;
-          if(bytes>128*1024*1024)return send(413,'text/plain','Conversation exceeds merge budget; select an original archive');
-          observations.push({digest,snapshot:archive.snapshot});
+        try{return send(200,'application/json',await project(index,group));}
+        catch(error){
+          if(error instanceof ProjectionLimit)return send(413,'text/plain','Conversation exceeds merge budget; select an original archive');
+          throw error;
         }
-        const body=JSON.stringify(mergeConversation(observations));
-        cached=Buffer.byteLength(body)<=32*1024*1024?{key:cacheKey,body}:null;
-        return send(200,'application/json',body);
       }
       return send(404,'text/plain','Not found');
     }catch{return send(500,'text/plain','Archive unavailable or changed; refresh the list');}

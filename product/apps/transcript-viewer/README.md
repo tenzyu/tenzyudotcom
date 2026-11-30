@@ -13,4 +13,4 @@ Search across the archive or within the selected path. Filter messages, tool eve
 
 The importer checks observed size when available, stores bytes by SHA-256, and refuses to replace a conflicting association. The viewer never fetches remote files.
 
-No database migration is needed. The file-identity index avoids rereading unchanged files. The merged view is computed on demand. Large archive performance and real browser interaction need separate acceptance tests.
+No database migration is needed. The file-identity index avoids rereading unchanged files. The selected conversation projection is reused when observations append in capture order. Deletions and earlier insertions rebuild it. A 128 MiB merge budget limits derived data; larger conversations can still open their original observations. The retained projection is capped by a 32 MiB serialized-size threshold. Large archive performance and real browser interaction need separate acceptance tests.

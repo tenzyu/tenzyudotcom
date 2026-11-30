@@ -30,6 +30,14 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   assert.equal((await fetch(base+'/api/snapshot?id='+first.digest)).status,404);
   const merged=await (await fetch(base+'/api/conversation?provider=test&id=a')).json();
   assert.equal(merged.entities[0].message.parts[0].text,'日本語 <script>unsafe</script>');
+  const update=snapshot('5','a','Updated');
+  update.exportedAt='2026-02-01T00:00:00Z';
+  update.messages.m0.parts[0].text='new text';
+  await writeSnapshot(dir,update);
+  const refreshed=await (await fetch(base+'/api/conversation?provider=test&id=a')).json();
+  assert.equal(refreshed.title,'Updated');
+  assert.equal(refreshed.paths.length,2);
+  assert.equal(refreshed.entities.find(e=>e.id===refreshed.active[0]).message.parts[0].text,'new text');
   const attached=snapshot('4','d','File');
   attached.messages.m0.parts.push({kind:'file',language:null,availability:'reference-only',text:JSON.stringify({id:'file-test',name:'sample.bin',size:3,mime:'application/octet-stream'})});
   const record=await writeSnapshot(dir,attached),file=join(dir,'sample.bin');
