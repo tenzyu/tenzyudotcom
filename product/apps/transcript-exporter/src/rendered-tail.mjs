@@ -9,7 +9,8 @@ export function captureRenderedTail(document){
   // A rendered composer is an end boundary, not conversation content. Ignore
   // everything that follows it in DOM order, including app disclaimer text.
   const editors=[...root.querySelectorAll('textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[aria-hidden="true"]')&&document.defaultView.getComputedStyle(el).visibility==='visible');
-  const editor=editors.length===1?editors[0]:null;
+  const innermost=editors.filter(el=>!editors.some(other=>el!==other&&el.contains(other)));
+  const editor=innermost.length===1?innermost[0]:null;
   function visit(node,depth){
     if(remaining<=0||++visited>20000||depth>80){truncated=true;return;}
     if(editor&&node!==editor&&!node.contains(editor)&&(editor.compareDocumentPosition(node)&4))return;

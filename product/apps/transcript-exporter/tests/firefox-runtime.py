@@ -164,7 +164,7 @@ def main():
                     serialized=json.dumps(surface())
                     assert "PRIVATE_HIDDEN" not in serialized and "PRIVATE_DRAFT" not in serialized
                     assert "Resolved graph" not in serialized
-                    js("document.querySelector('main').insertAdjacentHTML('beforeend','<div>Before composer</div><textarea></textarea><div>PRIVATE_COMPOSER_FOOTER</div>')")
+                    js("document.querySelector('main form').remove();document.querySelector('main').insertAdjacentHTML('beforeend','<div>Before composer</div><textarea></textarea><div>PRIVATE_COMPOSER_FOOTER</div>')")
                     until(lambda:surface() and "Before composer" in surface()["text"],"composer boundary")
                     assert "PRIVATE_COMPOSER_FOOTER" not in surface()["text"]
                     assert len(archived())==count

@@ -19,7 +19,7 @@ The first start after a schema change converts observation references before ser
 
 ## Live sync
 
-Keep the userscript and receiver running. Select a conversation from either sidebar section. Saved history and new identified messages share one timeline. A saved message takes precedence over a provisional message with the same provider ID. Rendered browser text without provider IDs is shown only after a unique match to the last two plain-text messages; it is not saved as a message. If alignment fails, the viewer reports that content is not aligned. Historical observation paths do not receive live updates. Live frames expire after 90 seconds without a heartbeat. Completed visible plain-text stream messages are saved as partial observations; full GET observations define the conversation graph.
+Keep the userscript and receiver running. Select a conversation from either sidebar section. Saved history and new identified messages share one timeline. A saved message takes precedence over a provisional message with the same provider ID. Rendered browser text without provider IDs is shown only after a unique match to the last two plain-text messages; it is not saved as a message. If alignment fails, the viewer reports that content is not aligned. Historical observation paths do not receive live updates. Live frames expire after 90 seconds without a heartbeat; disconnecting does not select a different conversation. Completed visible plain-text stream messages are saved as partial observations; full GET observations define the conversation graph.
 
 ## Rich content
 

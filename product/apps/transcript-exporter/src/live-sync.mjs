@@ -24,7 +24,7 @@ export function liveFrame(session,sequence,snapshot=null,stream=null,renderedTai
     }
     if(rows.length>12)rows.splice(0,rows.length-12);
   }
-  if(stream?.conversationId===id&&stream.rows?.length){rows.splice(0,rows.length,...stream.rows.slice(-12));source='observed-stream';}
+  if(stream?.conversationId===id&&stream.rows?.length){rows.splice(0,rows.length,...stream.rows.slice(-12).map(r=>({...r})));source='observed-stream';}
   const frame={session,sequence,conversationId:id,title:document.title.slice(0,512),generating:source==='observed-stream'?!stream.ended:source==='rendered-preview'&&generationActive(),source,rows};
   const encoder=new TextEncoder();
   while(rows.length>1&&encoder.encode(JSON.stringify(frame)).length>60*1024)rows.shift();
