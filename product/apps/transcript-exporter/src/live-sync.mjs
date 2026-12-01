@@ -1,7 +1,7 @@
 import {visibleNodes,generationActive} from './dom.mjs';
 import {conversationId} from './capture.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function liveFrame(session,sequence,snapshot=null,stream=null){
+export function liveFrame(session,sequence,snapshot=null,stream=null,surface=null){
   const id=conversationId(location.href);if(!id)return null;
   const rows=[],seen=new Set();
   for(const node of visibleNodes().slice(-12)){
@@ -29,6 +29,7 @@ export function liveFrame(session,sequence,snapshot=null,stream=null){
   const encoder=new TextEncoder();
   while(rows.length>1&&encoder.encode(JSON.stringify(frame)).length>60*1024)rows.shift();
   while(rows.length&&encoder.encode(JSON.stringify(frame)).length>60*1024)rows[0].text=rows[0].text.slice(0,Math.floor(rows[0].text.length/2));
+  if(surface)frame.surface=surface;
   return frame;
 }
 export function createLivePublisher({request,getToken,read=liveFrame,now=Date.now,status=()=>{}}){
@@ -46,7 +47,7 @@ export function createLivePublisher({request,getToken,read=liveFrame,now=Date.no
         headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},data:JSON.stringify(frame),
         onload:r=>r.status===200&&(!r.finalUrl||r.finalUrl==='http://127.0.0.1:17383/v1/live')?resolve():reject(Error('Live sync HTTP '+r.status)),
         onerror:()=>reject(Error('Live sync offline')),ontimeout:()=>reject(Error('Live sync timed out')),onabort:()=>reject(Error('Live sync aborted'))}));
-      last=key;sentAt=now();status('Connected · '+(frame.source==='observed-stream'?'observed stream':frame.source==='rendered-preview'?'rendered preview':frame.source==='observed-network'?'observed network; live DOM unavailable':'waiting for observed content'));
+      last=key;sentAt=now();status('Connected · '+(frame.surface?'rendered surface + ':'')+(frame.source==='observed-stream'?'observed stream':frame.source==='rendered-preview'?'rendered preview':frame.source==='observed-network'?'observed network; live DOM unavailable':'waiting for observed content'));
     }catch(e){status(String(e.message??e));}finally{busy=false;}
   };
 }

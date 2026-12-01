@@ -157,12 +157,20 @@ def main():
                     until(lambda:js("return document.documentElement.dataset.pendingCount==='0'"),"outbox acknowledgement")
                     js("document.querySelectorAll('[data-message-id],[data-message-author-role]').forEach(n=>{n.removeAttribute('data-message-id');n.removeAttribute('data-message-author-role');})")
                     until(lambda:json.loads(js("return document.documentElement.dataset.liveFrame || '{}'")).get("source")=="observed-network","network-only live connection")
+                    js("document.querySelector('main').insertAdjacentHTML('beforeend','<div>Anonymous test2</div><div>Anonymous response</div><div hidden>PRIVATE_HIDDEN</div><form><textarea>PRIVATE_DRAFT</textarea></form><svg viewBox=\"0 0 100 40\" width=\"100\"><rect x=\"20\" width=\"60\" height=\"30\" fill=\"red\"/><text x=\"30\" y=\"20\">Resolved graph</text></svg>')")
+                    def surface():
+                        return json.loads(js("return document.documentElement.dataset.liveFrame || '{}'")).get("surface")
+                    until(lambda:surface() and "Anonymous response" in json.dumps(surface()),"rendered surface without IDs or provider request")
+                    serialized=json.dumps(surface())
+                    assert "PRIVATE_HIDDEN" not in serialized and "PRIVATE_DRAFT" not in serialized
+                    assert "Resolved graph" in serialized
+                    assert len(archived())==count
                     js("void fetch('/backend-api/f/conversation',{method:'POST'}).then(r=>r.text())")
                     def current_live():
                         return json.loads(js("return document.documentElement.dataset.liveFrame || '{}'"))
                     until(lambda:current_live().get("source")=="observed-stream" and current_live().get("generating") and any(r["text"]=="受信" for r in current_live().get("rows",[])),"intermediate stream frame")
                     until(lambda:any(s["capture"]["method"]=="observed-stream" and any(p["text"]=="受信成功" for m in s["messages"].values() for p in m["parts"]) for s in archived()),"completed stream persisted")
-                    print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass","stream":"pass"}))
+                    print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass","stream":"pass","anonymousSurface":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1500:]);raise
                 finally:

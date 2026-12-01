@@ -7,6 +7,7 @@ import {domProbe,PROBE_REQUEST,PROBE_RESULT} from './diagnostic-probe.mjs';
 import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-prefetch.mjs';
 import {createMessageJump,discoverRevision} from './source-navigation.mjs';
 import {createLivePublisher,liveFrame} from './live-sync.mjs';
+import {createSurfaceReader} from './presentation-capture.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
@@ -33,7 +34,13 @@ if(!GM_info.isIncognito){
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
   let liveStatus='Not connected',streamState=null,streamStatus='No observed stream';
-  const publishLive=createLivePublisher({read:(session,sequence)=>liveFrame(session,sequence,archive.snapshot(),streamState),request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
+  const readSurface=createSurfaceReader(document);
+  let presentationStatus='Not captured';
+  const publishLive=createLivePublisher({read:(session,sequence)=>{
+    const current=archive.route();let surface=null;
+    if(current){try{surface=readSurface(current.id);presentationStatus=surface?'Captured'+(surface.truncated?' · bounded tail':'')+' · '+new TextEncoder().encode(JSON.stringify(surface)).byteLength+' bytes':'No rendered main content';}catch(e){presentationStatus='Capture rejected: '+String(e.message??e);}}
+    return liveFrame(session,sequence,archive.snapshot(),streamState,surface);
+  },request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
   setInterval(()=>{void publishLive();},750);
   let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
   const jump=createMessageJump();
@@ -149,8 +156,9 @@ if(!GM_info.isIncognito){
     const pending=await outbox.count();
     pageProbe=null;document.dispatchEvent(new Event(PROBE_REQUEST));
     alert([
-      'Transcript Archive 0.4.3',
+      'Transcript Archive 0.5.0',
       'Live sync: '+liveStatus,
+      'Presentation: '+presentationStatus,
       'Stream acquisition: '+streamStatus,
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,

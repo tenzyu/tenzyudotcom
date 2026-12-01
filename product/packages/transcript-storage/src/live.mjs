@@ -1,6 +1,7 @@
 import {openStore} from './archive-db.mjs';
 import {createHash} from 'node:crypto';
-export const LIVE_BYTES=64*1024,LIVE_TTL=90000,LIVE_SESSIONS=8;
+import {validateSurface} from '../../transcript-core/src/presentation.mjs';
+export const LIVE_BYTES=256*1024,LIVE_TTL=90000,LIVE_SESSIONS=8;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validateLiveFrame(frame){
   if(!frame||!uuid.test(frame.session??'')||!uuid.test(frame.conversationId??'')||!Number.isSafeInteger(frame.sequence)||frame.sequence<1||typeof frame.title!=='string'||frame.title.length>512||typeof frame.generating!=='boolean'||!Array.isArray(frame.rows)||frame.rows.length>12)throw Error('Invalid live frame');
@@ -13,6 +14,7 @@ export function validateLiveFrame(frame){
   const source=frame.source??'rendered-preview';
   if(!['waiting','observed-network','rendered-preview','observed-stream'].includes(source)||source==='waiting'&&frame.rows.length||!['rendered-preview','observed-stream'].includes(source)&&frame.generating)throw Error('Invalid live source');
   const clean={conversationId:frame.conversationId,title:frame.title,generating:frame.generating,source,rows:frame.rows.map(({id,role,text})=>({id,role,text}))};
+  if(frame.surface!==undefined)clean.surface=validateSurface(frame.surface);
   const payload=JSON.stringify(clean);if(Buffer.byteLength(payload)>LIVE_BYTES)throw Error('Live frame too large');
   return {session:frame.session,sequence:frame.sequence,conversationId:clean.conversationId,payload};
 }

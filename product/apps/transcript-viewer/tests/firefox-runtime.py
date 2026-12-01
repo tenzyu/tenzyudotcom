@@ -113,6 +113,10 @@ def main():
             frame["rows"][0]["text"]="Streaming preview updated"
             live(frame)
             until(lambda:js("return document.querySelector('.live-preview')?.textContent.includes('Streaming preview updated')"),"live preview increment")
+            frame["sequence"]=3
+            frame["surface"]={"version":1,"truncated":False,"nodes":[["div",{},{"display":"grid","grid-template-columns":"1fr 1fr"},[["strong",{}, {},["README.md"]],["span",{}, {},["Resolved presentation"]],["svg",{"viewBox":"0 0 100 40"},{},[["rect",{"x":"20","width":"60","height":"30","fill":"red"},{},[]],["text",{"x":"30","y":"20"},{},["Graph"]]]]]]]}
+            live(frame)
+            until(lambda:js("return document.querySelector('.live-surface')?.textContent.includes('Resolved presentation') && document.querySelector('.live-surface svg rect')?.getAttribute('x')==='20'"),"materialized presentation replay")
             ingest(fixture(True))
             until(lambda:js("return document.body.textContent.includes('New observed message')"),"live update")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
