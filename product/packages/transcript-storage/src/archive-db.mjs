@@ -16,8 +16,8 @@ const normalized=m=>fields(m).map(s=>s.toLowerCase());
 function shortToken(s){return 'x'+[...s].map(c=>c.codePointAt(0).toString(16).padStart(6,'0')).join('');}
 function shortTokens(texts){
   const set=new Set();
-  for(const s of texts){let previous='';for(const c of s){set.add(shortToken(c));if(previous)set.add(shortToken(previous+c));previous=c;}}
-  return [...set].join(' ');
+  for(const s of texts){let previous='';for(const c of s){set.add(c);if(previous)set.add(previous+c);previous=c;}}
+  return [...set].map(shortToken).join(' ');
 }
 export function previewMessage(m){
   return {...m,parts:m.parts.map(p=>{
@@ -69,48 +69,49 @@ function decodeObservation(db,row){
 function createLiveTable(db){
   db.exec("CREATE TABLE live_frames(session TEXT PRIMARY KEY,sequence INTEGER NOT NULL,conversation_id TEXT NOT NULL,changed_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,payload TEXT NOT NULL) WITHOUT ROWID; PRAGMA user_version=3;");
 }
-function migrate(db,version){
-  if(version===2){createLiveTable(db);return;}
+function migrate(db,version,progress){
+  if(version===3){db.exec('PRAGMA user_version=4;');return;}
+  if(version===2){createLiveTable(db);db.exec('PRAGMA user_version=4;');return;}
   if(version===0){
     db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, preview BLOB); CREATE TABLE observations(digest TEXT PRIMARY KEY, summary TEXT NOT NULL, header BLOB NOT NULL, refs BLOB NOT NULL, original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL, conversation_id TEXT NOT NULL, group_name TEXT NOT NULL, tags TEXT NOT NULL, PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;');
   }else if(version===1)db.exec('ALTER TABLE messages ADD COLUMN preview BLOB;');
   else throw Error('Unsupported archive database version');
   db.exec("CREATE VIRTUAL TABLE search_long USING fts5(body,content='',tokenize='trigram'); CREATE VIRTUAL TABLE search_short USING fts5(body,content='',detail=none,tokenize='ascii'); CREATE TABLE chunks(id INTEGER PRIMARY KEY,hash TEXT NOT NULL UNIQUE,payload BLOB NOT NULL); CREATE TABLE chunk_members(chunk_id INTEGER NOT NULL,message_id INTEGER NOT NULL,PRIMARY KEY(chunk_id,message_id)) WITHOUT ROWID; CREATE INDEX chunk_members_message ON chunk_members(message_id,chunk_id); CREATE TABLE observation_chunks(digest TEXT NOT NULL,chunk_id INTEGER NOT NULL,PRIMARY KEY(digest,chunk_id)) WITHOUT ROWID; CREATE INDEX observation_chunks_chunk ON observation_chunks(chunk_id,digest);");
   if(version===1){
-    for(const row of db.prepare('SELECT id,hash,payload FROM messages').iterate()){
-      const raw=unpack(row.payload);if(hash(raw)!==row.hash)throw Error('Archive message integrity mismatch');
-      indexMessage(db,row.id,JSON.parse(raw));
-    }
+    const through=db.prepare('SELECT coalesce(max(id),0) AS n FROM messages').get().n;
+    if(through>0){const set=db.prepare('INSERT INTO settings(key,value) VALUES (?,?)');set.run('index-through',String(through));set.run('index-cursor','0');}
+    progress?.('Converting observation references; full-text indexing will continue after startup.');
     // Keyset iteration avoids holding every compressed observation in memory.
     const next=db.prepare('SELECT digest,header,refs FROM observations WHERE digest>? ORDER BY digest LIMIT 1');
-    let cursor='';
-    for(;;){const row=next.get(cursor);if(!row)break;cursor=row.digest;const encoded=encodeObservation(db,row.digest,decode(row.header),decode(row.refs));db.prepare('UPDATE observations SET header=?,refs=? WHERE digest=?').run(encoded.header,encoded.refs,row.digest);}
+    let cursor='',converted=0;const total=db.prepare('SELECT count(*) AS n FROM observations').get().n;
+    for(;;){const row=next.get(cursor);if(!row)break;cursor=row.digest;const encoded=encodeObservation(db,row.digest,decode(row.header),decode(row.refs));db.prepare('UPDATE observations SET header=?,refs=? WHERE digest=?').run(encoded.header,encoded.refs,row.digest);if(++converted%100===0)progress?.('Converted '+converted+'/'+total+' observations');}
   }
   db.exec("CREATE INDEX observation_source ON observations(json_extract(summary,'$.source.provider'),json_extract(summary,'$.source.conversationId')); CREATE TABLE prefetch_receipts(day TEXT NOT NULL,ref TEXT NOT NULL,size INTEGER NOT NULL,PRIMARY KEY(day,ref)) WITHOUT ROWID; INSERT INTO settings(key,value) VALUES ('archive-generation','1'); PRAGMA user_version=2;");
   createLiveTable(db);
-
+  db.exec('PRAGMA user_version=4;');
 }
 export function databaseBudget(){
   const value=Number(process.env.TRANSCRIPT_DATABASE_MAX_BYTES??defaultBudget);
   if(!Number.isSafeInteger(value)||value<16*1024**2)throw Error('Invalid TRANSCRIPT_DATABASE_MAX_BYTES');
   return value;
 }
-const schemaVersion=3,initializationDeadlineMs=10*60*1000;
+const schemaVersion=4,initializationDeadlineMs=10*60*1000;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=error=>Number.isInteger(error?.errcode)&&[5,6].includes(error.errcode&255);
-async function retryBusy(operation,deadline){
+async function retryBusy(operation,deadline,progress){
   let delay=100;
   for(;;){
     try{return operation();}
     catch(error){
       if(!busy(error))throw error;
+      if(delay===100)progress?.('Waiting for the archive database writer lock…');
       if(performance.now()>=deadline)throw new Error('Archive database remained locked for 10 minutes; stop other archive processes and retry',{cause:error});
       await sleep(Math.min(delay,Math.max(0,deadline-performance.now())));
       delay=Math.min(1000,delay*2);
     }
   }
 }
-export async function openStore(directory,{create=false}={}){
+export async function openStore(directory,{create=false,progress}={}){
   if(create)await mkdir(directory,{recursive:true,mode:0o700});
   const root=await realpath(directory),path=join(root,'.transcripts.sqlite3');
   if(create){try{const file=await open(path,'wx',0o600);await file.close();}catch(e){if(e.code!=='EEXIST')throw e;}}
@@ -137,14 +138,14 @@ export async function openStore(directory,{create=false}={}){
             db.exec('BEGIN IMMEDIATE');
             try{
               const current=version();
-              if(current!==schemaVersion)migrate(db,current);
+              if(current!==schemaVersion){progress?.('Upgrading archive schema '+current+' → '+schemaVersion);migrate(db,current,progress);}
               db.exec('COMMIT');
             }catch(error){
               if(db.isTransaction)db.exec('ROLLBACK');
               throw error;
             }
           }
-        },deadline);
+        },deadline,progress);
       }
       const pages=Math.floor(databaseBudget()/db.prepare('PRAGMA page_size').get().page_size);
       await retryBusy(()=>db.exec('PRAGMA max_page_count='+pages),deadline);
@@ -153,7 +154,7 @@ export async function openStore(directory,{create=false}={}){
     return db;
   }catch(e){db.close();throw e;}
 }
-export async function initializeArchive(directory){const db=await openStore(directory,{create:true});db.close();}
+export async function initializeArchive(directory,{progress}={}){const db=await openStore(directory,{create:true,progress});db.close();}
 export async function writeObservation(directory,snapshot,{originalBytes=null}={}){
   validateSnapshot(snapshot);
   const raw=Buffer.from(JSON.stringify(snapshot));
@@ -191,8 +192,8 @@ export async function getObservation(directory,digest,{preview=false}={}){
     const row=db.prepare(preview?'SELECT header,refs FROM observations WHERE digest=?':'SELECT header,refs,original FROM observations WHERE digest=?').get(digest);if(!row)return null;
     const {header:snapshot,refs}=decodeObservation(db,row);
     if(preview){
-      const get=db.prepare('SELECT hash,coalesce(preview,payload) AS preview FROM messages WHERE id=?'),keys={};
-      snapshot.messages=Object.fromEntries(refs.map(([id,key])=>{const m=get.get(key);if(!m)throw Error('Missing archive preview');keys[id]=m.hash;return [id,decode(m.preview)];}));
+      const get=db.prepare('SELECT hash,preview FROM messages WHERE id=?'),keys={};
+      snapshot.messages=Object.fromEntries(refs.map(([id,key])=>{const m=get.get(key);if(!m)throw Error('Missing archive preview');keys[id]=m.hash;return [id,m.preview?decode(m.preview):previewMessage(readMessage(db,key))];}));
       return {snapshot,keys};
     }
     snapshot.messages=Object.fromEntries(refs.map(([id,key])=>[id,readMessage(db,key)]));
@@ -211,7 +212,27 @@ export async function getMessage(directory,digest,localId){
     return ref?readMessage(db,ref[1]):null;
   }finally{db.close();}
 }
+export class SearchIndexBuilding extends Error {constructor(){super('Search index is building. Conversation browsing is available.');}}
+function indexBounds(db){const get=db.prepare('SELECT value FROM settings WHERE key=?');const through=get.get('index-through');return through?{through:Number(through.value),cursor:Number(get.get('index-cursor').value)}:null;}
+export async function searchIndexStatus(directory){const db=await openStore(directory);if(!db)return null;try{return indexBounds(db);}finally{db.close();}}
+export async function rebuildIndexBatch(directory){
+  const db=await openStore(directory,{create:true});
+  try{
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const bounds=indexBounds(db);if(!bounds){db.exec('COMMIT');return null;}
+      const rows=db.prepare('SELECT id,hash,payload FROM messages WHERE id>? AND id<=? ORDER BY id LIMIT 8').all(bounds.cursor,bounds.through);
+      let cursor=bounds.cursor;
+      for(const row of rows){const raw=unpack(row.payload);if(hash(raw)!==row.hash)throw Error('Archive message integrity mismatch');indexMessage(db,row.id,JSON.parse(raw));cursor=row.id;}
+      const done=!rows.length||cursor>=bounds.through;
+      if(done){db.exec("DELETE FROM settings WHERE key IN ('index-through','index-cursor'); UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='archive-generation';");}
+      else db.prepare("UPDATE settings SET value=? WHERE key='index-cursor'").run(String(cursor));
+      db.exec('COMMIT');return done?null:{through:bounds.through,cursor};
+    }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
+  }finally{db.close();}
+}
 function searchIds(db,query){
+  if(indexBounds(db))throw new SearchIndexBuilding();
   const needle=query.toLowerCase();if(!needle||/[\u0000\u0001]/.test(needle))return [];
   const short=[...needle].length<3;
   const expression=short?shortToken(needle):'"'+needle.replaceAll('"','""')+'"';

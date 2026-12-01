@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {Worker} from 'node:worker_threads';
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -8,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../../../packages/transcript-storage/src/attachments.mjs';
-import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
@@ -33,8 +34,9 @@ const inlineType=mime=>{
 };
 const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
-export async function startViewer(directory,port=0){
-  await initializeArchive(directory);
+export async function startViewer(directory,port=0,{progress}={}){
+  await initializeArchive(directory,{progress});
+  progress?.('Preparing viewer…');
   const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
   let current,tail=Promise.resolve(),cached=null,projectionTail=Promise.resolve(),uploadActive=false;
   const scanner=createArchiveScanner(directory),scans=new Map(),broker=createLiveBroker(directory);
@@ -98,6 +100,7 @@ export async function startViewer(directory,port=0){
       if(url.pathname==='/viewer.js')return send(200,'text/javascript; charset=utf-8',js);
       if(url.pathname==='/viewer.css')return send(200,'text/css; charset=utf-8',css);
       if(url.pathname==='/api/events'&&req.method==='GET')return broker.subscribe(res);
+      if(url.pathname==='/api/search-status')return send(200,'application/json',JSON.stringify({pending:await searchIndexStatus(directory)}));
       if(url.pathname==='/api/storage')return send(200,'application/json',JSON.stringify(await archiveUsage(directory)));
       if(url.pathname==='/api/list'){
         const query=url.searchParams.get('q')??'';
@@ -176,11 +179,17 @@ export async function startViewer(directory,port=0){
         }
       }
       return send(404,'text/plain','Not found');
-    }catch{return send(500,'text/plain','Archive unavailable or changed; refresh the list');}
+    }catch(error){if(error instanceof SearchIndexBuilding)return send(503,'text/plain',error.message);return send(500,'text/plain','Archive unavailable or changed; refresh the list');}
   });
   server.on('close',()=>broker.close());
   server.requestTimeout=60000;
   server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+  if(await searchIndexStatus(directory)){
+    const worker=new Worker(new URL('./index-worker.mjs',import.meta.url),{workerData:directory});
+    worker.on('message',message=>progress?.(message));
+    worker.on('error',error=>console.error('Search index rebuild failed:',error.message));
+    server.on('close',()=>{void worker.terminate();});
+  }
   return server;
 }

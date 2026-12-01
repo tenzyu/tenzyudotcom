@@ -115,7 +115,7 @@ function App(){
   useLayoutEffect(()=>{shell.current?.style.setProperty('--sidebar-width',sidebarWidth+'px');},[sidebarWidth]);
   const signature=group?JSON.stringify(group.snapshots):'';
   const groupRef=useRef(group);groupRef.current=group;
-  const [liveFrames,setLiveFrames]=useState([]),[liveChoice,setLiveChoice]=useState(null),[syncConnected,setSyncConnected]=useState(false);
+  const [liveFrames,setLiveFrames]=useState([]),[liveChoice,setLiveChoice]=useState(null),[syncConnected,setSyncConnected]=useState(false),[indexGeneration,setIndexGeneration]=useState(null);
   const modelRef=useRef(model);modelRef.current=model;
   const inspect=(title,data)=>setInspection({title,text:typeof data==='string'?data:JSON.stringify(data,null,2)});
   function choose(g){setLiveChoice(null);if(key(g)===selected)return;setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
@@ -129,7 +129,7 @@ function App(){
           const target=wanted;
           const d=await json('/api/list'+(generation===null?'':'?since='+encodeURIComponent(generation)));
           if(!live)return;
-          const changed=generation!==d.generation;generation=d.generation;if(changed)window.dispatchEvent(new Event('transcript-archive-changed'));
+          const changed=generation!==d.generation;generation=d.generation;if(changed){setIndexGeneration(generation);window.dispatchEvent(new Event('transcript-archive-changed'));}
           if(!d.unchanged){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}
           if(wanted===target)wanted=generation;
         }
@@ -146,7 +146,7 @@ function App(){
     if(!debounced.trim()){setMatches(null);return;}
     json('/api/list?q='+encodeURIComponent(debounced)).then(d=>{if(live)setMatches(new Set(d.groups.map(key)));},e=>{if(live)setIndexError(e.message)});
     return()=>{live=false};
-  },[debounced,groups]);
+  },[debounced,groups,indexGeneration]);
   useEffect(()=>{
     if(!selected||!signature)return;
     let live=true;const g=groupRef.current;
@@ -166,9 +166,9 @@ function App(){
   const entries=useMemo(()=>{if(!data)return [];const lookup=new Map(data.entities.map(e=>[e.id,e]));return (chosen?.ids??data.active).map(id=>lookup.get(id)).filter(Boolean)},[data,chosen]);
   const [threadMatches,setThreadMatches]=useState(null),threadQuery=useDebounce(find.trim());
   useEffect(()=>{let live=true;if(!threadQuery){setThreadMatches(null);return;}
-    json('/api/message-search?q='+encodeURIComponent(threadQuery)).then(keys=>{if(live)setThreadMatches({query:threadQuery,keys:new Set(keys)});},e=>{if(live)setError(e.message)});
+    json('/api/message-search?q='+encodeURIComponent(threadQuery)).then(keys=>{if(live)setThreadMatches({query:threadQuery,keys:new Set(keys)});},e=>{if(live)setIndexError(e.message)});
     return()=>{live=false};
-  },[threadQuery,signature]);
+  },[threadQuery,signature,indexGeneration]);
   const rows=useMemo(()=>timelineRows(entries,{filter,query:find,matches:threadMatches?.query===find.trim()?threadMatches.keys:null}),[entries,filter,find,threadMatches]);
   useEffect(()=>{if(liveChoice&&!liveFrames.some(f=>f.conversationId===liveChoice))setLiveChoice(null);},[liveFrames,liveChoice]);
   const liveFrame=liveFrames.find(f=>f.conversationId===liveChoice)||(!liveChoice&&path==='merged'?liveFrames.find(f=>f.conversationId===group?.source.conversationId)||(!group?liveFrames[0]:null):null);

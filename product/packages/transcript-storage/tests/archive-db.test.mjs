@@ -87,9 +87,32 @@ test('concurrent schema upgrade waits beyond the old five second busy timeout an
   const [a,b]=await Promise.all([openStore(root,{create:true}),openStore(root,{create:true})]);
   try{
     assert.ok(performance.now()-start>5000);
-    for(const connection of [a,b])assert.equal(connection.prepare('PRAGMA user_version').get().user_version,3);
+    for(const connection of [a,b])assert.equal(connection.prepare('PRAGMA user_version').get().user_version,4);
   }finally{a.close();b.close();}
   assert.equal((await exited)[0],0);
   assert.deepEqual((await getObservation(root,initial.digest)).snapshot,snapshot());
   const check=await openStore(root);try{assert.equal(check.prepare('PRAGMA integrity_check').get().integrity_check,'ok');}finally{check.close();}
+});
+
+test('v1 migration opens before FTS rebuild, preserves original bytes and resumes search indexing',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'archive-deferred-index-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const {DatabaseSync}=await import('node:sqlite'),{gzipSync}=await import('node:zlib'),{createHash}=await import('node:crypto'),{semanticDigest}=await import('../../transcript-core/src/index.mjs');
+  const {rebuildIndexBatch,searchIndexStatus}=await import('../src/archive-db.mjs');
+  const s=snapshot('日本語 original'),digest=await semanticDigest(s);
+  const db=new DatabaseSync(join(root,'.transcripts.sqlite3'));
+  db.exec("CREATE TABLE messages(id INTEGER PRIMARY KEY,hash TEXT NOT NULL UNIQUE,payload BLOB NOT NULL); CREATE TABLE observations(digest TEXT PRIMARY KEY,summary TEXT NOT NULL,header BLOB NOT NULL,refs BLOB NOT NULL,original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL,conversation_id TEXT NOT NULL,group_name TEXT NOT NULL,tags TEXT NOT NULL,PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID; PRAGMA user_version=1;");
+  const refs=Object.entries(s.messages).map(([key,m],i)=>{const raw=Buffer.from(JSON.stringify(m));db.prepare('INSERT INTO messages VALUES (?,?,?)').run(i+1,createHash('sha256').update(raw).digest('hex'),gzipSync(raw));return [key,i+1];});
+  const {messages,activePath,revisions,...summary}=s;
+  db.prepare('INSERT INTO observations VALUES (?,?,?,?,?)').run(digest,JSON.stringify({...summary,digest}),gzipSync(JSON.stringify({...s,messages:null})),gzipSync(JSON.stringify(refs)),null);
+  db.close();
+  const migrated=await openStore(root,{create:true});migrated.close();
+  assert.deepEqual(await searchIndexStatus(root),{through:2,cursor:0});
+  assert.equal((await scanArchive(root)).groups.length,1);
+  assert.deepEqual((await getObservation(root,digest)).snapshot,s);
+  await assert.rejects(scanArchive(root,'日本語'),/Search index is building/);
+  const fresh=await writeObservation(root,snapshot('new message','new'));
+  while(await rebuildIndexBatch(root)){}
+  assert.equal(await searchIndexStatus(root),null);
+  assert.equal((await scanArchive(root,'日本語 original')).groups.length,1);
+  assert.deepEqual((await getObservation(root,fresh.digest)).snapshot,snapshot('new message','new'));
 });

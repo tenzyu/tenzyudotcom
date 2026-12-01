@@ -15,7 +15,7 @@ Open the loopback URL printed by the command. Use the same archive directory as 
 
 ## Resolve a database lock
 
-The first start after a schema change may wait for another archive process to complete migration. If startup reports a database lock, stop the receiver and other viewers, then start one viewer. After it starts, restart the receiver. Do not delete the database, WAL, or shared-memory files.
+The first start after a schema change converts observation references before serving the viewer. Full-text indexing resumes in a separate worker after startup; browse conversations while it runs. Search is unavailable until indexing completes. If startup reports a database lock, stop the receiver and other viewers, then start one viewer. After it starts, restart the receiver. Do not delete the database, WAL, or shared-memory files.
 
 ## Live sync
 
