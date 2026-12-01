@@ -105,7 +105,7 @@ function WorkGroup({row,source,inspect,expanded}){
 }
 function ActivityEntry({entry,source,inspect}){
   const preview=entry.message.parts.filter(p=>['commentary','markdown','writing-block'].includes(p.kind)).map(p=>p.text).join(' ').replace(/\s+/gu,' ').trim()||'Activity';
-  return <Collapsible className="narration">
+  return <Collapsible className="narration" defaultOpen={false}>
     <CollapsibleTrigger className="activity-toggle"><ChevronRight className="disclosure-chevron" size={13}/><Activity size={14} data-event-icon="activity"/><span className="activity-preview">{preview}</span></CollapsibleTrigger>
     <CollapsibleContent className="activity-content"><Parts entry={entry} source={source} inspect={inspect}/><IconButton icon={Braces} label="Activity JSON" onClick={()=>inspect('Activity',entry)}/></CollapsibleContent>
   </Collapsible>;

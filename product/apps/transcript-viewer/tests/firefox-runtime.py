@@ -85,7 +85,7 @@ def main():
             js("document.querySelector('.activity-toggle').click()")
             until(lambda:js("return document.querySelector('.activity-content .markdown')?.textContent.includes('FULL ACTIVITY END')"),"activity expanded")
             js("document.querySelector('.activity-toggle').click()")
-            assert js("return document.querySelector('.activity-toggle').getAttribute('aria-expanded')==='false'")
+            until(lambda:js("return document.querySelector('.activity-toggle').getAttribute('aria-expanded')==='false'"),"activity collapsed again")
             assert js("const t=document.querySelector('[data-event-icon=tools]'),a=document.querySelector('[data-event-icon=activity]');return !!t && !!a && t.getAttribute('class')!==a.getAttribute('class')")
             assert js("return document.querySelector('.file-actions a[aria-label=\"Open original conversation\"]').href") == "https://chatgpt.com/c/"+CID
             js("document.querySelector('.organize-trigger').click()")
@@ -100,6 +100,7 @@ def main():
             assert js("return !!document.querySelector('[data-group-path=\"Engineering\"] [data-group-path=\"Engineering/splitcast\"] [data-group-path=\"Engineering/splitcast/Capture\"]')")
             js("document.querySelector('[aria-label=\"Add to favorites\"]').click()")
             until(lambda:js("return document.querySelector('.favorites .thread')?.textContent.includes('Fixture thread')"),"favorite added")
+            assert js("return document.querySelector('[data-group-path=\"Engineering/splitcast/Capture\"] .thread').getBoundingClientRect().height <= 52")
             js("document.querySelector('.organize-trigger').click()")
             until(lambda:js("return !!document.querySelector('.organization form')"),"organization popover reopened")
             def edit(selector,value):
@@ -149,7 +150,7 @@ def main():
             until(lambda:js("return !!document.querySelector('.live-list .thread')"),"live conversation available")
             js("document.querySelector('.live-heading').click()")
             until(lambda:js("return document.querySelector('.live-heading').getAttribute('aria-expanded')==='false'"),"live list collapsed")
-            assert js("return !document.querySelector('.live-content .thread') || document.querySelector('.live-content').getBoundingClientRect().height===0")
+            until(lambda:js("const p=document.querySelector('.live-content');return !p || p.hidden || p.getBoundingClientRect().height===0"),"live list consumes no space when collapsed")
             js("document.querySelector('.live-heading').click()")
             until(lambda:js("return document.querySelector('.live-heading').getAttribute('aria-expanded')==='true'"),"live list expanded")
             js("document.querySelector('.live-list .thread').click()")
