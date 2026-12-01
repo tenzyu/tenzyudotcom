@@ -21,6 +21,7 @@ test('loopback receiver authorizes, durably stores versions, and deduplicates co
   assert.equal(a.digest,b.digest);assert.equal([a,b].filter(r=>r.created).length,1);
   const second=structuredClone(snapshot);second.messages.m0.parts[0].text='updated';
   assert.equal((await (await send(second)).json()).created,true);
-  assert.equal((await readdir(dir)).length,2);
+  assert.equal((await readdir(dir)).filter(name=>name.endsWith('.json')).length,0);
+  assert.equal((await scanArchive(dir)).groups[0].snapshots.length,2);
   const index=await scanArchive(dir,'updated');assert.equal(index.groups.length,1);assert.equal(index.groups[0].snapshots.length,1);
 });

@@ -4,6 +4,9 @@ import {join,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {parseSnapshot,semanticDigest,validateSnapshot} from '../../transcript-core/src/index.mjs';
 
+import {listObservations,getObservation,writeObservation} from './archive-db.mjs';
+export {writeObservation};
+
 const MAX_BYTES=64*1024*1024;
 const within=(root,path)=>{
   const rel=relative(root,path);
@@ -93,6 +96,7 @@ export function createArchiveScanner(directory,{maxTextBytes=64*1024*1024}={}){
     if(root!==previousRoot){cache.clear();textBytes=0;previousRoot=root;}
     let invalidFiles=0;
     const needle=query.toLowerCase();
+    for(const entry of await listObservations(root,query))byDigest.set(entry.digest,entry);
     for await(const path of walk(root,root,()=>invalidFiles++)){
       seen.add(path);
       try{
@@ -125,7 +129,7 @@ export function createArchiveScanner(directory,{maxTextBytes=64*1024*1024}={}){
       if(!entry.match)continue;
       const key=JSON.stringify([entry.source.provider,entry.source.conversationId]);
       if(!groups.has(key))groups.set(key,{source:entry.source,snapshots:[]});
-      const {path,match,...summary}=entry;
+      const {path,match,storage,...summary}=entry;
       groups.get(key).snapshots.push({...summary,sortTime:orderTime(entry),
         sortSource:entry.updatedAt?'updatedAt':entry.createdAt?'createdAt':'exportedAt'});
     }
@@ -137,6 +141,7 @@ export async function loadArchive(index,digest){
   if(!/^[a-f0-9]{64}$/.test(digest))return null;
   const entry=index.byDigest.get(digest);
   if(!entry)return null;
-  const archive=await readArchive(index.root,entry.path);
+  const archive=entry.storage==='sqlite'?await getObservation(index.root,digest):await readArchive(index.root,entry.path);
+  if(!archive)return null;
   return await semanticDigest(archive.snapshot)===digest?archive:null;
 }

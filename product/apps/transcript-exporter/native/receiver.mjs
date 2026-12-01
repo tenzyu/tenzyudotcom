@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
-import {writeSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
+import {writeObservation} from '../../../packages/transcript-storage/src/index.mjs';
 import {parseSnapshot} from '../../../packages/transcript-core/src/index.mjs';
 
 const MAX=32*1024*1024;
@@ -31,7 +31,7 @@ export async function startReceiver({directory,token,port=17383}){
       try{snapshot=parseSnapshot(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));}
       catch{return send(400,{ok:false,error:'Invalid snapshot'});}
       if(snapshot.source.provider!=='chatgpt')return send(400,{ok:false,error:'Unsupported provider'});
-      const {digest,created}=await writeSnapshot(directory,snapshot);
+      const {digest,created}=await writeObservation(directory,snapshot);
       return send(200,{ok:true,digest,created});
     }catch{if(!res.destroyed)send(500,{ok:false,error:'Archive write failed'});}
   });
