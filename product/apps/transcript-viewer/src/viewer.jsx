@@ -191,7 +191,7 @@ function App(){
     json('/api/rendered-evidence?id='+encodeURIComponent(evidenceScope)).then(rows=>{if(active)setRenderedEvidence({scope:evidenceScope,rows});},()=>{});
     return()=>{active=false;};
   },[evidenceScope,indexGeneration]);
-  const evidence=renderedEvidence?.scope===evidenceScope?renderedEvidence.rows:[];
+  const evidence=renderedEvidence&&renderedEvidence.scope===evidenceScope?renderedEvidence.rows:[];
   const alignedEvidence=useMemo(()=>path==='merged'?evidenceForTimeline(liveProjection.entries,evidence):new Map(),[liveProjection.entries,evidence,path]);
   const lastVisible=liveProjection.entries.filter(e=>['user','assistant'].includes(e.message.role)).at(-1);
   const lastEvidence=lastVisible&&alignedEvidence.get(lastVisible.id);
@@ -235,4 +235,14 @@ function App(){
     </div>{(data||liveFrame)&&!atEnd&&<button className="jump" onClick={()=>{follow.current=true;viewport.current.scrollTop=viewport.current.scrollHeight}}><ArrowDown size={16}/> Latest</button>}</main>
     <Inspector value={inspection} onClose={()=>setInspection(null)}/></div>;
 }
-createRoot(document.getElementById('root')).render(<App/>);
+// Report fatal rendering failures rather than leaving an empty viewport.
+class ViewerErrorBoundary extends React.Component {
+  state={error:null};
+  static getDerivedStateFromError(error){return {error};}
+  componentDidCatch(error,info){console.error('Transcript Viewer rendering failed',error,info.componentStack);}
+  render(){
+    if(this.state.error)return <main className="empty" role="alert" data-viewer-fatal="true"><h2>Viewer rendering failed</h2><p>{String(this.state.error.message??this.state.error)}</p><button className="quiet" onClick={()=>location.reload()}>Reload viewer</button></main>;
+    return this.props.children;
+  }
+}
+createRoot(document.getElementById('root')).render(<ViewerErrorBoundary><App/></ViewerErrorBoundary>);

@@ -48,7 +48,6 @@ def main():
             subprocess.run(["node","--input-type=module","-e",
                 "import {writeObservation} from './product/packages/transcript-storage/src/index.mjs'; await writeObservation(process.argv[1],JSON.parse(process.argv[2]));",
                 str(tmp),json.dumps(data)],cwd=ROOT.parents[2],check=True,timeout=30)
-        ingest(fixture())
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0)); port=sock.getsockname()[1]
         driver=subprocess.Popen(["geckodriver","--host","127.0.0.1","--port",str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -69,7 +68,13 @@ def main():
             session="/session/"+created["sessionId"]
             request("POST",session+"/window/rect",{"width":1366,"height":768})
             request("POST",session+"/url",{"url":url})
-            def js(script):return request("POST",session+"/execute/sync",{"script":script,"args":[]})
+            def js(script):
+                result=request("POST",session+"/execute/sync",{"script":script,"args":[]})
+                fatal=request("POST",session+"/execute/sync",{"script":"return document.querySelector('[data-viewer-fatal]')?.textContent ?? null","args":[]})
+                if fatal:raise AssertionError("Viewer render failure: "+fatal)
+                return result
+            until(lambda:js("return !!document.querySelector('.sidebar') && document.querySelector('.empty h2')?.textContent==='Select a conversation'"),"empty archive startup")
+            ingest(fixture())
             until(lambda:js("return document.querySelector('.markdown strong')?.textContent==='Fixture answer'"),"rendered answer")
             assert js("return document.querySelector('.file-actions a[aria-label=\"Open original conversation\"]').href") == "https://chatgpt.com/c/"+CID
             js("document.querySelector('.organization summary').click()")
