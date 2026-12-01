@@ -9,6 +9,7 @@ const date=t=>t?new Date(t).toLocaleString(undefined,{month:'short',day:'numeric
 const api=async(url,options)=>{const res=await fetch(url,{cache:'no-store',...options});if(!res.ok)throw Error((await res.text()).slice(0,180)||'HTTP '+res.status);return res;};
 const json=async(url,options)=>(await api(url,options)).json();
 const convURL=g=>'/api/conversation?'+new URLSearchParams({provider:g.source.provider,id:g.source.conversationId});
+const post=(url,value)=>json(url,{method:'POST',headers:{'Content-Type':'application/json','X-Transcript-Operation':'1'},body:JSON.stringify(value)});
 const archiveURL=d=>'/api/archive?id='+encodeURIComponent(d);
 const originalURL=source=>source?.provider==='chatgpt'&&/^[0-9a-f-]{36}$/i.test(source.conversationId)?'https://chatgpt.com/c/'+source.conversationId:null;
 const pathKey=p=>JSON.stringify([p.digest,p.label]);
@@ -24,20 +25,22 @@ const Markdown=memo(function Markdown({text}){
 function Pretty({text}){let value=text;try{value=JSON.stringify(JSON.parse(text),null,2)}catch{}return <pre className="payload">{value||'No content was captured.'}</pre>}
 function Attachment({part,entry,index,source,inspect}){
   const data=partData(part),observed=entry.observations.at(-1),file=useRef(null);
-  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false);
+  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false),[candidates,setCandidates]=useState(null);
   if(!data||!observed)return <div className="missing"><Paperclip size={15}/>{part.text||'Attachment unavailable'}</div>;
   const url='/api/attachment?'+new URLSearchParams({id:observed.digest,message:observed.messageId,part:String(index)});
   const canAttach=part.availability==='reference-only'&&typeof data.id==='string'&&/^file[-_][A-Za-z0-9_-]{1,128}$/.test(data.id)&&typeof data.name==='string'&&!!data.name;
-  async function retrieve(){setBusy(true);setStatus('');try{download(await (await api(url)).blob(),data.name||'attachment');setStatus('Saved to Downloads.');}catch(e){setStatus('Not archived. Download in ChatGPT, then attach the local file.');}finally{setBusy(false)}}
+  async function retrieve(){setBusy(true);setStatus('');try{download(await (await api(url)).blob(),data.name||'attachment');setStatus('Saved a copy to Downloads.');}catch{setStatus('Not archived. Open in ChatGPT to download, then find the download here.');}finally{setBusy(false)}}
+  async function findDownload(){setBusy(true);setStatus('');try{const rows=await json(url.replace('/api/attachment','/api/download-candidates'));setCandidates(rows);if(!rows.length)setStatus('No matching download found. Open in ChatGPT or select a local file.');}catch(e){setStatus(e.message)}finally{setBusy(false)}}
+  async function moveDownload(candidate){setBusy(true);setStatus('');try{const result=await post(url.replace('/api/attachment','/api/adopt-attachment'),candidate);setCandidates(null);setStatus(result.moved?'Archived. Original download moved into the archive.':'Archived, but the Downloads copy was retained because removal was unsafe or failed.');}catch(e){setStatus(e.message)}finally{setBusy(false)}}
   async function attach(e){const selected=e.target.files?.[0];e.target.value='';if(!selected)return;setBusy(true);setStatus('');try{
     if(selected.size>64*1024*1024)throw Error('File exceeds the 64 MiB archive limit.');
     if(data.size!=null&&selected.size!==data.size)throw Error('Size differs from the observed file.');
     await api(url,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Transcript-Attachment':'1'},body:selected});setStatus('Archived. Available for download.');
   }catch(e){setStatus(e.message)}finally{setBusy(false)}}
   return <div className="attachment"><div className="file-icon"><FileText size={21}/></div><div className="file-info"><strong>{data.name||'Attachment'}</strong><small>{[data.mime,data.size==null?null:new Intl.NumberFormat(undefined,{style:'unit',unit:'byte',notation:'compact'}).format(data.size),'On demand'].filter(Boolean).join(' · ')}</small></div><div className="file-actions">
-  {canAttach&&<><IconButton icon={Download} label="Download archived file" disabled={busy} onClick={retrieve}/><IconButton icon={Upload} label="Attach local file" disabled={busy} onClick={()=>file.current.click()}/><input ref={file} type="file" hidden onChange={attach}/></>}
-  {originalURL(source)&&<a className="action" href={originalURL(source)} target="_blank" rel="noreferrer" title="Open original conversation" aria-label="Open original conversation"><ExternalLink size={15}/></a>}
-  <IconButton icon={Braces} label="Attachment metadata" onClick={()=>inspect('Attachment',{...data,source:observed,partIndex:index})}/></div>{status&&<p role="status" className="file-status">{status}</p>}</div>;
+  {canAttach&&<><a className="action" href={url+'&view=1'} target="_blank" rel="noreferrer" title="Open archived file without saving a copy">Open local</a><IconButton icon={Download} label="Download archived file" disabled={busy} onClick={retrieve}/><button className="action" disabled={busy} onClick={findDownload}>Find download</button><IconButton icon={Upload} label="Attach local file" disabled={busy} onClick={()=>file.current.click()}/><input ref={file} type="file" hidden onChange={attach}/></>}
+  {originalURL(source)&&<a className="action" href={originalURL(source)} target="_blank" rel="noreferrer" title="Open original conversation" aria-label="Open original conversation"><ExternalLink size={15}/><span>ChatGPT</span></a>}
+  <IconButton icon={Braces} label="Attachment metadata" onClick={()=>inspect('Attachment',{...data,source:observed,partIndex:index})}/></div>{status&&<p role="status" className="file-status">{status}</p>}{candidates?.length>0&&<div className="download-candidates"><p>Choose the matching download to move it into the archive.</p>{candidates.map(candidate=><div key={candidate.name}><span>{candidate.name} · {date(candidate.modifiedAt)}</span><button className="quiet" disabled={busy} onClick={()=>moveDownload(candidate)}>Move into archive</button></div>)}<button className="action" onClick={()=>setCandidates(null)}>Cancel</button></div>}</div>;
 }
 function Parts({entry,source,inspect}){
   return entry.message.parts.map((p,i)=>{
@@ -75,11 +78,27 @@ function Inspector({value,onClose}){
   useEffect(()=>{if(value&&!dialog.current.open)dialog.current.showModal();else if(!value&&dialog.current.open)dialog.current.close();},[value]);
   return <dialog ref={dialog} onClose={onClose} className="inspector"><div className="inspector-head"><strong>{value?.title}</strong><IconButton icon={Copy} label="Copy JSON" onClick={()=>navigator.clipboard.writeText(raw.current.textContent).catch(()=>raw.current.focus())}/><IconButton icon={X} label="Close inspector" onClick={onClose}/></div><pre ref={raw} tabIndex={0}>{value?.text}</pre></dialog>;
 }
+const emptyOrganization={labels:[],sidebarWidth:258};
+function OrganizationEditor({source,label,onSave}){
+  const [group,setGroup]=useState(label?.group??''),[tags,setTags]=useState(label?.tags.join(', ')??''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  async function save(e){e.preventDefault();setBusy(true);setError('');try{await onSave({kind:'labels',source,group,tags:tags.split(',').map(t=>t.trim()).filter(Boolean)});}catch(e){setError(e.message)}finally{setBusy(false)}}
+  return <details className="organization"><summary>Organize conversation{label?.group?' · '+label.group:''}</summary><form onSubmit={save}><label>Group<input value={group} maxLength={100} onChange={e=>setGroup(e.target.value)} placeholder="Project or collection"/></label><label>Tags<input value={tags} maxLength={3000} onChange={e=>setTags(e.target.value)} placeholder="research, active, engineering"/></label><button className="quiet" disabled={busy}>Save</button>{error&&<p role="alert">{error}</p>}</form></details>;
+}
 function App(){
   const [groups,setGroups]=useState([]),[matches,setMatches]=useState(null),[query,setQuery]=useState(''),[selected,setSelected]=useState(null),[indexError,setIndexError]=useState(''),[invalid,setInvalid]=useState(0),[ready,setReady]=useState(false),[sidebar,setSidebar]=useState(true);
+  const [organization,setOrganization]=useState(emptyOrganization),[groupFilter,setGroupFilter]=useState(''),[tagFilter,setTagFilter]=useState(''),[sidebarWidth,setSidebarWidth]=useState(258);
+  const shell=useRef(null),widthRef=useRef(258),dragging=useRef(false);
   const [model,setModel]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[path,setPath]=useState('merged'),[filter,setFilter]=useState('all'),[find,setFind]=useState(''),[expanded,setExpanded]=useState(false),[limit,setLimit]=useState(60),[inspection,setInspection]=useState(null),[atEnd,setAtEnd]=useState(true);
   const debounced=useDebounce(query),viewport=useRef(null),follow=useRef(true),prepend=useRef(null);
   const group=groups.find(g=>key(g)===selected);
+  const labels=useMemo(()=>new Map(organization.labels.map(label=>[JSON.stringify(label.source),label])),[organization]);
+  const groupNames=useMemo(()=>[...new Set(organization.labels.map(l=>l.group).filter(Boolean))].sort(),[organization]);
+  const tags=useMemo(()=>[...new Set(organization.labels.flatMap(l=>l.tags))].sort(),[organization]);
+  async function saveOrganization(value){const next=await post('/api/organization',value);if(value.kind==='labels')setOrganization(next);return next;}
+  function changeWidth(value){const width=Math.max(180,Math.min(650,Math.round(value)));widthRef.current=width;setSidebarWidth(width);}
+  function persistWidth(){void saveOrganization({kind:'sidebar',width:widthRef.current}).catch(e=>setIndexError(e.message));}
+  useEffect(()=>{let live=true;json('/api/organization').then(next=>{if(live){setOrganization(next);changeWidth(next.sidebarWidth);}},e=>{if(live)setIndexError(e.message)});return()=>{live=false};},[]);
+  useLayoutEffect(()=>{shell.current?.style.setProperty('--sidebar-width',sidebarWidth+'px');},[sidebarWidth]);
   const signature=group?JSON.stringify(group.snapshots):'';
   const groupRef=useRef(group);groupRef.current=group;
   const modelRef=useRef(model);modelRef.current=model;
@@ -91,11 +110,11 @@ function App(){
     void poll();return()=>{live=false;clearTimeout(timer)};
   },[]);
   useEffect(()=>{
-    let live=true,timer;
+    let live=true;
     if(!debounced.trim()){setMatches(null);return;}
-    async function poll(){try{const d=await json('/api/list?q='+encodeURIComponent(debounced));if(live)setMatches(new Set(d.groups.map(key)));}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
-    void poll();return()=>{live=false;clearTimeout(timer)};
-  },[debounced]);
+    json('/api/list?q='+encodeURIComponent(debounced)).then(d=>{if(live)setMatches(new Set(d.groups.map(key)));},e=>{if(live)setIndexError(e.message)});
+    return()=>{live=false};
+  },[debounced,groups]);
   useEffect(()=>{
     if(!selected||!signature)return;
     let live=true;const g=groupRef.current;
@@ -116,17 +135,24 @@ function App(){
   const rows=useMemo(()=>timelineRows(entries,{filter,query:find}),[entries,filter,find]);
   const visible=rows.slice(Math.max(0,rows.length-limit));
   useLayoutEffect(()=>{const el=viewport.current;if(!el)return;if(prepend.current!=null){el.scrollTop=el.scrollHeight-prepend.current.height+prepend.current.top;prepend.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[rows,limit,selected]);
-  const displayed=matches?groups.filter(g=>matches.has(key(g))):groups;
+  const displayed=groups.filter(g=>{
+    const label=labels.get(key(g));
+    return (!matches||matches.has(key(g)))&&(!groupFilter||(groupFilter==='ungrouped'?!label?.group:'group:'+label?.group===groupFilter))&&(!tagFilter||label?.tags.includes(tagFilter));
+  });
+  const sections=useMemo(()=>{const result=new Map();for(const g of displayed){const name=labels.get(key(g))?.group??'';if(!result.has(name))result.set(name,[]);result.get(name).push(g);}return [...result].sort(([a],[b])=>a===b?0:a===''?1:b===''?-1:a.localeCompare(b));},[displayed,labels]);
   const digest=chosen?.digest??group?.snapshots[0]?.digest;
   const coverage=group?.snapshots.find(s=>s.digest===digest)?.coverage;
   async function original(save){if(!digest)return;try{const r=await api(archiveURL(digest));if(save)download(await r.blob(),digest+'.json');else inspect('Original archive JSON',await r.text());}catch(e){setError(e.message)}}
   function resetFilter(){setLimit(60);follow.current=true;}
-  return <div className={'shell '+(!sidebar?'sidebar-hidden':'')}>
+  return <div ref={shell} className={'shell '+(!sidebar?'sidebar-hidden':'')}>
     {sidebar&&<aside className="sidebar"><div className="brand"><span className="brand-icon"><Archive size={19}/></span><div><strong>Transcript Archive</strong><small>Local workspace</small></div><IconButton icon={PanelLeft} label="Hide sidebar" onClick={()=>setSidebar(false)}/></div>
       <label className="search"><Search size={16}/><input aria-label="Search archive" placeholder="Search conversations…" value={query} maxLength={256} onChange={e=>setQuery(e.target.value)}/>{query&&<IconButton icon={X} label="Clear search" onClick={()=>setQuery('')}/>}</label>
-      <div className="sidebar-heading">Conversations <span>{displayed.length}</span></div><nav aria-label="Conversations">{displayed.map((g,i)=><React.Fragment key={key(g)}>{(i===0||localDate(displayed[i-1].snapshots[0].sortTime)!==localDate(g.snapshots[0].sortTime))&&<div className="date-label">{localDate(g.snapshots[0].sortTime)}</div>}<button className={'thread '+(selected===key(g)?'selected':'')} onClick={()=>choose(g)} aria-current={selected===key(g)?'page':undefined}><MessageSquare size={15}/><span><strong>{g.snapshots[0].title||'Untitled'}</strong><small>{date(g.snapshots[0].sortTime)} · {g.snapshots.length} {g.snapshots.length===1?'version':'versions'}</small></span></button></React.Fragment>)}{ready&&!displayed.length&&<p className="empty-small">No matching conversations.</p>}</nav>
+      <div className="archive-filters"><select aria-label="Filter by group" value={groupFilter} onChange={e=>setGroupFilter(e.target.value)}><option value="">All groups</option><option value="ungrouped">Ungrouped</option>{groupNames.map(name=><option key={name} value={'group:'+name}>{name}</option>)}</select><select aria-label="Filter by tag" value={tagFilter} onChange={e=>setTagFilter(e.target.value)}><option value="">All tags</option>{tags.map(tag=><option key={tag}>{tag}</option>)}</select></div>
+      <div className="sidebar-heading">Conversations <span>{displayed.length}</span></div><nav aria-label="Conversations">{sections.map(([name,items])=><details key={name} className="conversation-group" open><summary>{name||'Ungrouped'} <span>{items.length}</span></summary>{items.map((g,i)=><React.Fragment key={key(g)}>{(i===0||localDate(items[i-1].snapshots[0].sortTime)!==localDate(g.snapshots[0].sortTime))&&<div className="date-label">{localDate(g.snapshots[0].sortTime)}</div>}<button className={'thread '+(selected===key(g)?'selected':'')} onClick={()=>choose(g)} aria-current={selected===key(g)?'page':undefined}><MessageSquare size={15}/><span><strong>{g.snapshots[0].title||'Untitled'}</strong><small>{date(g.snapshots[0].sortTime)} · {g.snapshots.length} {g.snapshots.length===1?'version':'versions'}</small>{labels.get(key(g))?.tags.length>0&&<small className="thread-tags">{labels.get(key(g)).tags.join(' · ')}</small>}</span></button></React.Fragment>)}</details>)}{ready&&!displayed.length&&<p className="empty-small">No matching conversations.</p>}</nav>
       <footer className="sidebar-footer"><span className="live-dot"/>{indexError?'Index unavailable':'Local · Auto-sync'}<span>{invalid?invalid+' unreadable':''}</span></footer></aside>}
+    {sidebar&&<div className="sidebar-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={650} aria-valuenow={sidebarWidth} tabIndex={0} onPointerDown={e=>{if(e.button!==0)return;dragging.current=true;e.currentTarget.setPointerCapture(e.pointerId);}} onPointerMove={e=>{if(dragging.current)changeWidth(e.clientX-shell.current.getBoundingClientRect().left);}} onPointerUp={e=>{if(dragging.current){dragging.current=false;persistWidth();}}} onPointerCancel={()=>{dragging.current=false;}} onKeyDown={e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();changeWidth(e.key==='Home'?180:e.key==='End'?650:widthRef.current+(e.key==='ArrowLeft'?-16:16));persistWidth();}}/>}
     <main className="workspace"><header className="topbar">{!sidebar&&<IconButton icon={PanelLeft} label="Show sidebar" onClick={()=>setSidebar(true)}/>}<div className="title-block"><h1>{data?.title||group?.snapshots[0]?.title||'Transcript Archive'}</h1><small>{group?group.snapshots.length+' observations · '+(coverage?.activePath==='observed-complete'?'Observed complete':'Partial history'):'Read-only conversation history'}</small></div><div className="top-actions">{originalURL(group?.source)&&<a href={originalURL(group.source)} target="_blank" rel="noreferrer" className="action" title="Open in ChatGPT"><ExternalLink size={15}/><span>Original</span></a>}<IconButton icon={Braces} label="Inspect archive JSON" disabled={!digest} onClick={()=>original(false)}/><IconButton icon={Download} label="Download original JSON" disabled={!digest} onClick={()=>original(true)}/></div></header>
+    {group&&<OrganizationEditor key={selected+JSON.stringify(labels.get(selected)??null)} source={group.source} label={labels.get(selected)} onSave={saveOrganization}/>}
     {data&&<div className="toolbar"><div className="filter-tabs" role="group" aria-label="Event filter">{[['all','All'],['reading','Reading'],['tools','Tools'],['activity','Activity'],['files','Files']].map(([id,label])=><button key={id} className={filter===id?'active':''} aria-pressed={filter===id} onClick={()=>{setFilter(id);resetFilter()}}>{label}</button>)}</div><label className="search find"><Search size={14}/><input aria-label="Search current conversation" placeholder="Find in thread" value={find} onChange={e=>{setFind(e.target.value);resetFilter()}}/></label><select aria-label="Conversation path" value={path} onChange={e=>{setPath(e.target.value);resetFilter()}}>{data.coverage&&<option value="merged">Merged view</option>}{data.paths.map(p=><option key={pathKey(p)} value={pathKey(p)}>{p.label} · {date(p.exportedAt)}</option>)}</select><IconButton icon={Activity} label={expanded?'Collapse activity':'Expand activity'} onClick={()=>setExpanded(!expanded)}/></div>}
     <div ref={viewport} className="viewport" onScroll={e=>{const el=e.currentTarget,near=el.scrollHeight-el.scrollTop-el.clientHeight<100;follow.current=near;setAtEnd(near);}}>
       {indexError&&<p className="notice">{indexError}</p>}

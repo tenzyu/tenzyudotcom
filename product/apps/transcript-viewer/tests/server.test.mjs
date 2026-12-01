@@ -18,6 +18,10 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   const page=await fetch(base);
   assert.equal(page.status,200);assert.ok(page.headers.get('content-security-policy').includes("default-src 'none'"));
   const list=()=>fetch(base+'/api/list').then(r=>r.json());
+  const org={method:'POST',headers:{origin:base,'x-transcript-operation':'1','content-type':'application/json'},body:JSON.stringify({kind:'labels',source:{provider:'test',conversationId:'a'},group:'Engineering',tags:['viewer']})};
+  assert.equal((await fetch(base+'/api/organization',{...org,headers:{...org.headers,origin:'https://evil.invalid'}})).status,403);
+  assert.equal((await fetch(base+'/api/organization',org)).status,200);
+  assert.equal((await (await fetch(base+'/api/organization')).json()).labels[0].group,'Engineering');
   assert.equal((await list()).groups.length,1);
   const response=await fetch(base+'/api/archive?id='+first.digest);
   assert.equal((await response.json()).title,'first');

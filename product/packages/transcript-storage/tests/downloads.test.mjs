@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,symlink,rm,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {findDownloadCandidates,adoptDownload} from '../src/downloads.mjs';
+import {loadAttachment} from '../src/attachments.mjs';
+test('explicit download adoption keeps one canonical copy and rejects stale candidates and symlinks',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'transcript-downloads-')),archive=join(root,'archive'),downloads=join(root,'downloads');
+  await mkdir(archive);await mkdir(downloads);
+  const previous=process.env.TRANSCRIPT_DOWNLOADS_DIR;process.env.TRANSCRIPT_DOWNLOADS_DIR=downloads;
+  t.after(async()=>{if(previous===undefined)delete process.env.TRANSCRIPT_DOWNLOADS_DIR;else process.env.TRANSCRIPT_DOWNLOADS_DIR=previous;await rm(root,{recursive:true,force:true});});
+  const reference={key:'a'.repeat(64),name:'sample.bin',size:3};
+  await writeFile(join(downloads,'sample (1).bin'),Buffer.from([1,2,3]));
+  await writeFile(join(downloads,'sample (2).bin'),Buffer.from([9]));
+  await symlink(join(downloads,'sample (1).bin'),join(downloads,'sample.bin'));
+  const rows=await findDownloadCandidates(archive,reference);
+  assert.deepEqual(rows.map(r=>r.name),['sample (1).bin']);
+  await assert.rejects(adoptDownload(archive,reference,{...rows[0],fingerprint:'stale'}));
+  assert.deepEqual(await readFile(join(downloads,rows[0].name)),Buffer.from([1,2,3]));
+  assert.equal((await adoptDownload(archive,reference,rows[0])).moved,true);
+  await assert.rejects(readFile(join(downloads,rows[0].name)),{code:'ENOENT'});
+  assert.deepEqual(await loadAttachment(archive,reference),Buffer.from([1,2,3]));
+});

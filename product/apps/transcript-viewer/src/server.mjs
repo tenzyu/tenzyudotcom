@@ -7,6 +7,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes} from '../../../packages/transcript-storage/src/attachments.mjs';
+import {getOrganization,setOrganization} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
 let bundled;
@@ -18,6 +20,16 @@ async function bundle(){
     return await readFile(out);
   }finally{await rm(dir,{recursive:true,force:true});}
 }
+async function readJSON(req){
+  const chunks=[];let length=0;
+  for await(const chunk of req){length+=chunk.length;if(length>16384)throw Error('Request too large');chunks.push(chunk);}
+  return JSON.parse(Buffer.concat(chunks,length).toString());
+}
+const inlineType=mime=>{
+  if(typeof mime!=='string')return null;
+  if(mime.startsWith('text/'))return 'text/plain; charset=utf-8';
+  return ['image/png','image/jpeg','image/webp','image/gif','video/mp4','video/webm','audio/mpeg','audio/ogg','audio/wav'].includes(mime)?mime:null;
+};
 const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
 export async function startViewer(directory,port=0){
@@ -68,7 +80,17 @@ export async function startViewer(directory,port=0){
       const url=new URL(req.url,'http://'+host);
       if(url.origin!=='http://'+host)return send(403,'text/plain','Forbidden');
       const upload=req.method==='POST'&&url.pathname==='/api/attachment';
-      if(req.method!=='GET'&&!upload)return send(405,'text/plain','Method not allowed');
+      const organization=req.method==='POST'&&url.pathname==='/api/organization';
+      const adopt=req.method==='POST'&&url.pathname==='/api/adopt-attachment';
+      if(req.method!=='GET'&&!upload&&!organization&&!adopt)return send(405,'text/plain','Method not allowed');
+      if((organization||adopt)&&(req.headers.origin!=='http://'+host||req.headers['x-transcript-operation']!=='1'||req.headers['content-type']!=='application/json'))return send(403,'text/plain','Forbidden');
+      if(url.pathname==='/api/organization'){
+        if(organization){
+          try{return send(200,'application/json',JSON.stringify(await setOrganization(directory,await readJSON(req))));}
+          catch{return send(400,'text/plain','Organization update rejected');}
+        }
+        return send(200,'application/json',JSON.stringify(await getOrganization(directory)));
+      }
       if(upload&&(req.headers.origin!=='http://'+host||req.headers['x-transcript-attachment']!=='1'||req.headers['content-type']!=='application/octet-stream'))return send(403,'text/plain','Forbidden');
       if(url.pathname==='/')return send(200,'text/html; charset=utf-8',html);
       if(url.pathname==='/viewer.js')return send(200,'text/javascript; charset=utf-8',js);
@@ -86,11 +108,23 @@ export async function startViewer(directory,port=0){
         if(!archive)archive=await loadArchive(await reconcile(),digest);
         return archive?send(200,'application/json',archive.bytes):send(404,'text/plain','Not found');
       }
-      if(url.pathname==='/api/attachment'){
+      if(['/api/attachment','/api/download-candidates','/api/adopt-attachment'].includes(url.pathname)){
         const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
         if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d+$/.test(part))return send(404,'text/plain','Not found');
         const archive=await loadArchive(await reconcile(),digest);
         const reference=archive&&attachmentReference(archive.snapshot,message,Number(part));
+        if(url.pathname==='/api/download-candidates'){
+          if(!reference)return send(404,'text/plain','Attachment reference not found');
+          return send(200,'application/json',JSON.stringify(await findDownloadCandidates(directory,reference)));
+        }
+        if(url.pathname==='/api/adopt-attachment'){
+          if(!adopt||!reference)return send(404,'text/plain','Attachment reference not found');
+          if(uploadActive)return send(429,'text/plain','Another attachment is being archived; retry');
+          uploadActive=true;
+          try{return send(200,'application/json',JSON.stringify(await adoptDownload(directory,reference,await readJSON(req))));}
+          catch{return send(409,'text/plain','Download changed, conflicts with an existing association, or cannot be adopted');}
+          finally{uploadActive=false;}
+        }
         if(upload){
           if(!reference)return send(404,'text/plain','Attachment reference not found');
           const cap=64*1024*1024,declared=Number(req.headers['content-length']);
@@ -108,7 +142,8 @@ export async function startViewer(directory,port=0){
         }
         const bytes=reference&&await loadAttachment(directory,reference);
         if(!bytes)return send(404,'text/plain','Attachment bytes not archived');
-        return send(200,'application/octet-stream',bytes,{'Content-Disposition':'attachment'});
+        const type=url.searchParams.get('view')==='1'&&inlineType(reference.mime);
+        return send(200,type||'application/octet-stream',bytes,{'Content-Disposition':type?'inline':'attachment'});
       }
       if(url.pathname==='/api/conversation'){
         const provider=url.searchParams.get('provider'),id=url.searchParams.get('id');

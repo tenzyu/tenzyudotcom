@@ -1,4 +1,4 @@
-import {open,mkdir,link,unlink,realpath,lstat,readdir} from 'node:fs/promises';
+import {open,mkdir,link,unlink,realpath,lstat,readdir,rename} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -144,4 +144,24 @@ export async function loadArchive(index,digest){
   const archive=entry.storage==='sqlite'?await getObservation(index.root,digest):await readArchive(index.root,entry.path);
   if(!archive)return null;
   return await semanticDigest(archive.snapshot)===digest?archive:null;
+}
+
+export async function compactLegacyArchives(directory,backupDirectory){
+  const root=await realpath(directory);
+  await mkdir(backupDirectory,{recursive:true,mode:0o700});
+  const backup=await realpath(backupDirectory);
+  if(within(root,backup))throw Error('Backup must be outside the archive');
+  const result={moved:0,retained:0,invalid:0};
+  for await(const path of walk(root,root,()=>result.invalid++)){
+    try{
+      const before=fingerprint(await lstat(path,{bigint:true}));
+      const {bytes,snapshot}=await readArchive(root,path);
+      const {digest}=await writeObservation(root,snapshot,{originalBytes:bytes});
+      const archived=await getObservation(root,digest);
+      if(!archived?.bytes.equals(bytes)||fingerprint(await lstat(path,{bigint:true}))!==before){result.retained++;continue;}
+      await rename(path,join(backup,digest+'-'+randomUUID()+'.json'));
+      result.moved++;
+    }catch{result.invalid++;}
+  }
+  return result;
 }
