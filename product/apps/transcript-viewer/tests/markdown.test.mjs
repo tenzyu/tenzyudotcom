@@ -88,3 +88,19 @@ test('tables retain native table semantics; writing and code blocks have indepen
   assert.equal(main.querySelectorAll('.content-copy').length,2);
   dom.window.close();
 });
+
+test('copy controls preserve code bytes and report clipboard failures',async()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  let captured;
+  Object.defineProperty(dom.window.navigator,'clipboard',{configurable:true,value:{writeText:async text=>{captured=text;}}});
+  main.append(renderMarkdown(d,'<CodeBlock language="sh">  printf "hello"\n</CodeBlock>'));
+  const button=main.querySelector('.content-copy');
+  button.click();await Promise.resolve();await Promise.resolve();
+  assert.equal(captured,'  printf "hello"\n');
+  assert.equal(button.textContent,'Copied');
+  Object.defineProperty(dom.window.navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('denied');}}});
+  button.click();await Promise.resolve();await Promise.resolve();
+  assert.equal(button.textContent,'Copy failed');
+  assert.ok(main.querySelector('[role=status]').textContent.includes('Clipboard unavailable'));
+  dom.window.close();
+});

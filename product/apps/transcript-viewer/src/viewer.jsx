@@ -89,7 +89,7 @@ function Message({entry,source,inspect}){
   return <section className={'message '+(user?'user':'assistant')} data-event={entry.id}>
     <div className="message-meta"><span className="speaker">{user?'You':'Assistant'}</span>{entry.provisional?<small>Live · not archived</small>:<time title={m.createdAt||''}>{date(m.createdAt)}</time>}</div>
     <div className="message-body"><Parts entry={entry} source={source} inspect={inspect}/></div>
-    <div className="message-actions"><CopyAction label="Copy message" text={m.parts.map(p=>p.text).join('\n\n')}/><IconButton icon={Braces} label="Message JSON" onClick={()=>inspect('Observed message',entry)}/></div>
+    <div className="message-actions"><CopyAction label="Copy message" text={m.parts.filter(p=>['markdown','commentary','writing-block','code'].includes(p.kind)).map(p=>p.text).join('\n\n')} disabled={!m.parts.some(p=>['markdown','commentary','writing-block','code'].includes(p.kind)&&p.text)}/><IconButton icon={Braces} label="Message JSON" onClick={()=>inspect('Observed message',entry)}/></div>
   </section>;
 }
 function ToolEntry({entry,source,inspect,expanded}){

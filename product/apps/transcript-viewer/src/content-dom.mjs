@@ -19,7 +19,7 @@ export function copyControl(document,text,label='Copy'){
     clearTimeout(timer);
     try{await document.defaultView.navigator.clipboard.writeText(text);button.textContent='Copied';status.textContent='Copied to clipboard';}
     catch{button.textContent='Copy failed';status.textContent='Clipboard unavailable; select and copy the text.';}
-    timer=setTimeout(()=>{button.textContent=label;status.textContent='';},2000);
+    if(button.isConnected)timer=setTimeout(()=>{button.textContent=label;status.textContent='';},2000);
   });
   const fragment=document.createDocumentFragment();fragment.append(button,status);return fragment;
 }
