@@ -1,0 +1,35 @@
+{
+  "name": "transcript-exporter",
+  "projectType": "application",
+  "sourceRoot": "product/apps/transcript-exporter/src",
+  "tags": [
+    "type:app",
+    "runtime:firefox"
+  ],
+  "implicitDependencies": [
+    "transcript-core",
+    "transcript-storage"
+  ],
+  "targets": {
+    "build": {
+      "outputs": [
+        "{projectRoot}/dist"
+      ]
+    },
+    "check": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "test",
+        "build"
+      ],
+      "cache": false
+    },
+    "verify": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "check"
+      ],
+      "cache": false
+    }
+  }
+}

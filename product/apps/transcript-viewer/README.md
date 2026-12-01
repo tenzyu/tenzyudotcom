@@ -1,0 +1,78 @@
+# Transcript viewer
+
+Browse and organize a local conversation archive.
+
+## Open the archive
+
+Use Node.js 22.13 or later and Bun. Run from the repository root.
+
+```sh
+bun install --frozen-lockfile
+bun nx run ui:build
+node product/apps/transcript-viewer/src/cli.mjs ~/Transcripts
+```
+
+Open the loopback URL printed by the command. Use the same archive directory as the [exporter](../transcript-exporter/README.md).
+
+## Resolve a database lock
+
+The first start after a schema change converts observation references before serving the viewer. Full-text indexing resumes in a separate worker after startup; browse conversations while it runs. Search is unavailable until indexing completes. If startup reports a database lock, stop the receiver and other viewers, then start one viewer. After it starts, restart the receiver. Do not delete the database, WAL, or shared-memory files.
+
+## Live sync
+
+Keep the userscript and receiver running. Select a conversation from either sidebar section. Saved history and new identified messages share one timeline. A saved message takes precedence over a provisional message with the same provider ID. Rendered browser text without provider IDs is shown only after a unique match to the last two plain-text messages; it is not saved as a message. If alignment fails, the viewer reports that content is not aligned. Historical observation paths do not receive live updates. Live frames expire after 90 seconds without a heartbeat; disconnecting does not select a different conversation. Explicitly completed visible stream messages are saved as partial observations; full GET observations define the conversation graph.
+
+## Presentation artifacts
+
+The userscript captures individually matched rendered blocks from the open source conversation. A reference identifies the exact archived message part and block; the DOM association uses a unique ordered group of literal text anchors, not a provider-certified revision ID. Ambiguous or unsupported blocks are not associated. Artifacts share the attachment CAS budget (8 GiB by default), with a 512 KiB payload limit, at most eight candidates per scan and 128 stored blocks per conversation visit. Reopen the original conversation with the updated userscript to collect old rendered content. Artifacts replace their source block in the timeline, never the whole page. No provider JavaScript, external resource URLs or page CSS are replayed. SVG geometry and supported paint are preserved; HTML is replayed semantically, not pixel-identically. Unsupported dynamic content remains explicitly unavailable.
+
+## Rich content
+
+Absolute HTTP(S) links open only on explicit navigation in a separate tab without a referrer or opener. Unknown destinations, provider-only references and unsupported schemes remain inert. Short user messages size to their content; long content wraps at the reading width. Code keeps its whitespace and has a copy action; wide tables scroll inside the message. Archived rich layouts and resolved static diagrams render locally. Diagrams with unresolved geometry are not rendered as partial figures. Interactive controls and unavailable media are shown as read-only representations; open the source conversation for the original interaction.
+
+## Browse conversations
+
+The sidebar uses compact rows with individual timestamps. Collapse **Live conversations** to prioritize saved conversations. Activity entries show a single truncated line; click to expand the full content. Tools and activity have distinct icons. The viewer uses the shared `@tenzyu/ui` components and compiled stylesheet; build `ui` after updating its source.
+
+## Organize conversations
+
+Open a conversation and select its group label (or **Organize**) beside the header metadata. Enter a slash-delimited group path such as `Engineering/splitcast/Capture` and comma-separated tags, then select **Save**. Existing group paths and tags appear as input suggestions. The sidebar displays collapsible nested groups; selecting a parent group filter includes descendants. Use the star in the conversation header to add or remove a favorite. Favorites are shortcuts, not additional archive copies, and obey the sidebar filters. Group paths, tags and favorites are stored in `labels` in `.transcripts.sqlite3`; sidebar width is stored in `settings`. Drag the sidebar separator to resize it.
+
+## Manage attachments
+
+- Select **ChatGPT** to open the source conversation and locate the message with the installed userscript.
+- Select **Open local** to open archived bytes. Browser support depends on the file type.
+- Select **Find download** after downloading a file in ChatGPT. Choose the matching file and select **Move into archive**. The viewer removes the Downloads copy only after it verifies the archive association and checks that the source file has not changed.
+
+Set `TRANSCRIPT_DOWNLOADS_DIR` before starting the viewer if your Downloads directory is not `~/Downloads`.
+
+## Compact existing JSON archives
+
+Existing JSON must be imported before the viewer can display it. Stop the viewer and receiver before migration. Choose a backup directory outside the archive, on the same filesystem.
+
+```sh
+systemctl --user stop transcript-receiver.service
+node product/apps/transcript-viewer/src/compact.mjs \
+  ~/Transcripts ~/Transcripts-legacy-backup
+systemctl --user start transcript-receiver.service
+```
+
+The command moves verified originals to the backup directory. Inspect the reported `retained` and `invalid` counts before removing any backup. Open the viewer again and select **Storage** to inspect archive usage.
+
+## Set storage budgets
+
+Set `TRANSCRIPT_DATABASE_MAX_BYTES` for the receiver and viewer to change the default 4 GiB SQLite page budget. Writes fail when the budget is exhausted. Existing observations are retained. Set `TRANSCRIPT_ATTACHMENT_MAX_BYTES` to change the default 8 GiB allocation budget for CAS objects and references. Existing attachments are retained. Both budgets exclude temporary files and backups; the database budget also excludes its WAL.
+
+## Back up the archive
+
+Stop the receiver and viewer before copying the entire archive directory. Include hidden files and directories. Keep the archive outside Git.
+
+## Verify
+
+```sh
+bun nx run transcript-viewer:verify
+```
+
+See [Firefox acceptance](../../../.github/workflows/firefox-runtime.yml) for browser tests. The [viewer](src/viewer.jsx), [server](src/server.mjs), and [storage package](../../packages/transcript-storage/src/index.mjs) define runtime behavior.
+
+Rendered evidence is saved independently of provider history when a unique plain user prompt from an already committed stream observation anchors the visible browser tail. The evidence is not a provider message or proof of completion. The latest extending text is saved under a 64 MiB / 4,096-record budget, and the canonical assistant message takes precedence in the merged timeline. Inspect the evidence separately using the header action. Unidentified or unaligned content is not falsely promoted to a complete provider archive.

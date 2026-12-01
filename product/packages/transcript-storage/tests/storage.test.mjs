@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,symlink,rm,mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {writeObservation,scanArchive,loadArchive,createArchiveScanner} from '../src/index.mjs';
+const snapshot=(id,conversationId,title,updatedAt=null)=>({schemaVersion:1,id,source:{provider:'test',conversationId},title,createdAt:null,updatedAt,exportedAt:'2026-01-01T00:00:00.000Z',capture:{method:'visible-dom',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages:{m0:{providerId:'1',role:'user',createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text:'日本語 <script>unsafe</script>',language:null,availability:'inline'}]}},activePath:['m0'],revisions:[]});
+test('canonical database ignores arbitrary JSON, deduplicates and orders new observations',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'archive-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const first=snapshot('1','a','older');
+  const writes=await Promise.all([writeObservation(root,first),writeObservation(root,{...first,id:'2',exportedAt:'2026-02-01T00:00:00.000Z'})]);
+  assert.equal(writes.filter(w=>w.created).length,1);
+  await writeObservation(root,snapshot('3','a','updated','2026-05-01T00:00:00.000Z'));
+  await writeObservation(root,snapshot('4','b','second','2026-03-01T00:00:00.000Z'));
+  await writeFile(join(root,'unimported.json'),JSON.stringify(snapshot('5','c','not imported')));
+  await symlink(join(root,'unimported.json'),join(root,'escape.json'));
+  const scan=createArchiveScanner(root),index=await scan('日本語');
+  assert.deepEqual(index.groups.map(g=>g.source.conversationId),['a','b']);
+  assert.equal(index.groups[0].snapshots.length,2);
+  assert.equal(index.groups[0].snapshots[0].sortSource,'updatedAt');
+  assert.equal((await loadArchive(index,writes[0].digest)).snapshot.title,'older');
+  assert.equal(await loadArchive(index,'../secret'),null);
+  assert.equal((await scan('nonexistent')).groups.length,0);
+  await writeObservation(root,snapshot('6','d','new'));assert.equal((await scan()).groups.length,3);
+});

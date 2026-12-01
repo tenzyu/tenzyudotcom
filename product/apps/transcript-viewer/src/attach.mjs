@@ -1,0 +1,10 @@
+import {resolve} from 'node:path';
+import {createArchiveScanner,loadArchive} from '../../../packages/transcript-storage/src/index.mjs';
+import {attachmentReference,attachFile} from '../../../packages/transcript-storage/src/attachments.mjs';
+const [directory,digest,messageId,index,file]=process.argv.slice(2);
+if(!directory||!digest||!messageId||!/^\d+$/.test(index??'')||!file)throw new Error('Usage: node src/attach.mjs ARCHIVE_DIRECTORY SNAPSHOT_DIGEST MESSAGE_ID PART_INDEX FILE');
+const root=resolve(directory),archive=await loadArchive(await createArchiveScanner(root)(),digest);
+if(!archive)throw new Error('Snapshot not found');
+const reference=attachmentReference(archive.snapshot,messageId,Number(index));
+if(!reference)throw new Error('Attachment reference not found');
+console.log(await attachFile(root,reference,resolve(file)));
