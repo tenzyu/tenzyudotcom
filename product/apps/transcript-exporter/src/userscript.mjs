@@ -8,6 +8,7 @@ import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-
 import {createMessageJump,discoverRevision} from './source-navigation.mjs';
 import {createLivePublisher,liveFrame} from './live-sync.mjs';
 import {createTailReader} from './rendered-tail.mjs';
+import {createPresentationCollector} from './presentation-collector.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
@@ -42,6 +43,10 @@ if(!GM_info.isIncognito){
     return liveFrame(session,sequence,archive.snapshot(),streamState,tail);
   },request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
   setInterval(()=>{void publishLive();},750);
+  let artifactStatus='Waiting for rendered content';
+  const collectPresentation=createPresentationCollector({request:opts=>GM_xmlhttpRequest(opts),getToken:()=>GM.getValue('receiver-token',''),status:value=>{artifactStatus=value;}});
+  const collectCurrent=()=>{const snapshot=archive.snapshot(),route=archive.route();if(snapshot&&route&&!generationActive())void collectPresentation(document,snapshot,()=>archive.route()===route).catch(e=>{artifactStatus=String(e.message??e);});};
+  setInterval(collectCurrent,5000);
   let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
   const jump=createMessageJump();
   const prefetch=createAttachmentPrefetcher({request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:text=>{attachmentStatus=text;}});
@@ -51,7 +56,7 @@ if(!GM_info.isIncognito){
     flushing=outbox.flush().then(count=>{
       acknowledged+=count;
       if(count)delivery='Receiver acknowledged '+count+' snapshot(s)';
-      prefetchCurrent();
+      prefetchCurrent();collectCurrent();
     },error=>{delivery=String(error.message??error);}).finally(()=>{flushing=null;});
     return flushing;
   };
@@ -156,9 +161,10 @@ if(!GM_info.isIncognito){
     const pending=await outbox.count();
     pageProbe=null;document.dispatchEvent(new Event(PROBE_REQUEST));
     alert([
-      'Transcript Archive 0.5.1',
+      'Transcript Archive 0.6.0',
       'Live sync: '+liveStatus,
       'Rendered text: '+presentationStatus,
+      'Presentation artifacts: '+artifactStatus,
       'Stream acquisition: '+streamStatus,
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,

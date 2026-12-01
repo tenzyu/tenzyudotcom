@@ -135,6 +135,7 @@ def main():
                     const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?
                       '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
                     window.GM_xmlhttpRequest=async opts=>{
+                      if(opts.url.includes('/v1/presentation?')){opts.onload({status:200,responseText:JSON.stringify({ok:true,archived:opts.method==='POST'})});return;}
                       if(opts.url.endsWith('/v1/live')){document.documentElement.dataset.liveFrame=opts.data;opts.onload({status:200,responseText:'{"ok":true}'});return;}
                       const snapshot=JSON.parse(opts.data),{id,exportedAt,...payload}=snapshot;
                       const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable(payload)));

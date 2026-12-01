@@ -3,6 +3,8 @@ import {timingSafeEqual} from 'node:crypto';
 import {writeObservation,initializeArchive} from '../../../packages/transcript-storage/src/index.mjs';
 import {parseSnapshot} from '../../../packages/transcript-core/src/index.mjs';
 import {getObservation,reservePrefetch,PREFETCH_MAX_BYTES} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {presentationContext,storePresentation,presentationInfo} from '../../../packages/transcript-storage/src/presentation-store.mjs';
+import {ARTIFACT_MAX_BYTES} from '../../../packages/transcript-core/src/presentation-artifact.mjs';
 import {putLiveFrame,LIVE_BYTES} from '../../../packages/transcript-storage/src/live.mjs';
 import {attachmentReference,attachBytes,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
 
@@ -31,6 +33,20 @@ export async function startReceiver({directory,token,port=17383}){
         const frame=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,length)));
         await putLiveFrame(directory,frame);return send(200,{ok:true});
       }catch{if(!res.destroyed)return send(400,{ok:false,error:'Live frame rejected'});return;}
+    }
+    if(url.pathname==='/v1/presentation'&&['GET','POST'].includes(req.method)){
+      const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'',block=url.searchParams.get('block')??'';
+      if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d{1,4}$/.test(part)||!/^\d{1,5}$/.test(block))return send(404,{ok:false,error:'Presentation reference not found'});
+      try{
+        const refs=await presentationContext(directory,digest,message,Number(part)),reference=refs?.find(r=>r.block===Number(block))?.reference;
+        if(!reference)return send(404,{ok:false,error:'Presentation reference not found'});
+        if(req.method==='GET')return send(200,{ok:true,...await presentationInfo(directory,reference)});
+        if(req.headers['content-type']?.split(';')[0]!=='application/json')return send(415,{ok:false,error:'Unsupported content type'});
+        let length=0;const chunks=[];
+        for await(const chunk of req){length+=chunk.length;if(length>ARTIFACT_MAX_BYTES){req.destroy();return;}chunks.push(chunk);}
+        await storePresentation(directory,reference,JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,length))));
+        return send(200,{ok:true,archived:true});
+      }catch(e){if(!res.destroyed)return send(409,{ok:false,error:'Presentation rejected'});return;}
     }
     if(url.pathname==='/v1/attachments'&&['GET','POST'].includes(req.method)){
       const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';

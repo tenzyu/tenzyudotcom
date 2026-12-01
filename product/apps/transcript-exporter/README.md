@@ -59,3 +59,7 @@ bun nx run transcript-exporter:verify
 ```
 
 See [Firefox acceptance](../../../.github/workflows/firefox-runtime.yml) for browser tests. The [acquisition code](src/userscript.mjs) and [receiver](native/receiver.mjs) define runtime behavior.
+
+## Presentation artifacts
+
+Rendered rich blocks are collected only when their literal anchors uniquely match a saved source block. Open the original conversation to collect older artifacts. The receiver validates and stores the inert presentation in the same CAS as attachments. No extra provider requests are issued.

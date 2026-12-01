@@ -53,3 +53,14 @@ test('resolved SVG preserves coordinate system and font family',()=>{
   assert.equal(main.querySelector('g').getAttribute('font-family'),'Noto Sans JP, sans-serif');
   dom.window.close();
 });
+
+test('a materialized artifact replaces the exact source block without repeating prose',()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  const source='Before\n\n<card><text>README.md</text><text>RESUME.md</text><text>design-contract.md</text></card>\n\nAfter';
+  const artifact={version:1,node:['div',{},[['strong',{},['README.md']],['div',{},['RESUME.md']],['div',{},['design-contract.md']]]]};
+  main.append(renderMarkdown(d,source,new Map([[1,artifact]])));
+  assert.equal(main.querySelectorAll('.presentation-artifact').length,1);
+  assert.equal(main.textContent.split('README.md').length,2);
+  assert.ok(main.textContent.includes('Before')&&main.textContent.includes('After'));
+  dom.window.close();
+});

@@ -13,3 +13,5 @@
 
 .rich-diagram{display:block;max-width:100%;width:100%;height:auto;max-height:none;object-fit:contain}
 
+
+.presentation-artifact{border:1px solid var(--line);border-radius:9px;padding:12px;margin:8px 0;min-width:0;overflow-wrap:anywhere}.presentation-artifact>div>div{margin:4px 0}.presentation-artifact small{color:var(--muted)}.presentation-artifact svg{display:block;max-width:100%;height:auto}.presentation-artifact pre{white-space:pre-wrap}

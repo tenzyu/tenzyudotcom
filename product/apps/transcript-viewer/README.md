@@ -21,6 +21,10 @@ The first start after a schema change converts observation references before ser
 
 Keep the userscript and receiver running. Select a conversation from either sidebar section. Saved history and new identified messages share one timeline. A saved message takes precedence over a provisional message with the same provider ID. Rendered browser text without provider IDs is shown only after a unique match to the last two plain-text messages; it is not saved as a message. If alignment fails, the viewer reports that content is not aligned. Historical observation paths do not receive live updates. Live frames expire after 90 seconds without a heartbeat; disconnecting does not select a different conversation. Completed visible plain-text stream messages are saved as partial observations; full GET observations define the conversation graph.
 
+## Presentation artifacts
+
+The userscript captures individually matched rendered blocks from the open source conversation. A reference identifies the exact archived message part and block; the DOM association uses unique literal text anchors, not a provider-certified revision ID. Ambiguous or unsupported blocks are not associated. Artifacts share the attachment CAS budget (8 GiB by default), with a 512 KiB payload limit, at most eight candidates per scan and 128 stored blocks per conversation visit. Reopen the original conversation with the updated userscript to collect old rendered content. Artifacts replace their source block in the timeline, never the whole page. No provider JavaScript, external resource URLs or page CSS are replayed. SVG geometry and supported paint are preserved; HTML is replayed semantically, not pixel-identically. Unsupported dynamic content remains explicitly unavailable.
+
 ## Rich content
 
 Archived rich layouts and resolved static diagrams render locally. Diagrams with unresolved geometry are not rendered as partial figures. Interactive controls and unavailable media are shown as read-only representations; open the source conversation for the original interaction.

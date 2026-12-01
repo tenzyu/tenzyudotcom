@@ -2,6 +2,7 @@ import React,{useState,useEffect,useLayoutEffect,useMemo,useRef,memo} from 'reac
 import {createRoot} from 'react-dom/client';
 import {Archive,Search,ChevronDown,ChevronRight,PanelLeft,FileText,Download,Copy,Code2,Braces,Paperclip,ExternalLink,ArrowDown,Activity,Clock,Upload,X,MessageSquare,AlertCircle} from 'lucide-react';
 import {renderMarkdown} from './markdown.mjs';
+import {artifactBlocks} from '../../../packages/transcript-core/src/rich-source.mjs';
 import {reconcileLive} from './live-projection.mjs';
 import {eventKind,partData,toolLabel,timelineRows,activitySummary} from './timeline.mjs';
 
@@ -20,9 +21,17 @@ function download(blob,name){const url=URL.createObjectURL(blob),a=document.crea
 function IconButton({icon:Icon,label,children,...props}){return <button type="button" className="action" title={label} aria-label={label} {...props}><Icon size={15}/>{children}</button>}
 function localDate(t){if(!t)return 'Unknown date';return new Date(t).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'});}
 function useDebounce(value){const [result,set]=useState(value);useEffect(()=>{const t=setTimeout(()=>set(value),250);return()=>clearTimeout(t)},[value]);return result;}
-const Markdown=memo(function Markdown({text}){
-  const host=useRef(null);
-  useLayoutEffect(()=>{try{host.current.replaceChildren(renderMarkdown(document,text));}catch{host.current.textContent=text;}},[text]);
+const Markdown=memo(function Markdown({text,entry,index}){
+  const host=useRef(null),[saved,setSaved]=useState(null);
+  const observed=entry?.observations.at(-1),eligible=useMemo(()=>artifactBlocks(text).length>0,[text]);
+  const endpoint=eligible&&observed?'/api/presentation?'+new URLSearchParams({id:observed.digest,message:observed.messageId,part:String(index)}):null;
+  useEffect(()=>{
+    if(!endpoint)return;let active=true,sequence=0;
+    const refresh=()=>{const next=++sequence;void json(endpoint).then(rows=>{if(active&&next===sequence)setSaved({endpoint,rows});},()=>{});};
+    refresh();window.addEventListener('transcript-archive-changed',refresh);
+    return()=>{active=false;window.removeEventListener('transcript-archive-changed',refresh);};
+  },[endpoint]);
+  useLayoutEffect(()=>{try{host.current.replaceChildren(renderMarkdown(document,text,new Map(saved?.endpoint===endpoint?saved.rows.map(r=>[r.block,r.artifact]):[])));}catch{host.current.textContent=text;}},[text,endpoint,saved]);
   return <div className="markdown" ref={host}/>;
 });
 function Pretty({text}){let value=text;try{value=JSON.stringify(JSON.parse(text),null,2)}catch{}return <pre className="payload">{value||'No content was captured.'}</pre>}
@@ -55,7 +64,7 @@ function Attachment({part,entry,index,source,inspect}){
 function Parts({entry,source,inspect}){
   return entry.message.parts.map((p,i)=>{
     if(p.kind==='file')return <Attachment key={i} part={p} entry={entry} index={i} source={source} inspect={inspect}/>;
-    if(['markdown','commentary','writing-block'].includes(p.kind))return <Markdown key={i} text={p.text}/>;
+    if(['markdown','commentary','writing-block'].includes(p.kind))return <Markdown key={i} text={p.text} entry={entry} index={i}/>;
     if(p.kind==='tool-call'||p.kind==='tool-result'){const data=partData(p);return <div className="tool-payload" key={i}><div className="label">{p.kind==='tool-call'?'Input':'Output'}{data?.omitted?' · Partial or omitted':''}{p.availability!=='inline'?' · '+p.availability:''}</div><Pretty text={typeof data?.text==='string'?data.text:p.text}/></div>;}
     if(p.kind==='code')return <div key={i}><div className="label">{p.language||'Code'}</div><pre className="payload">{p.text}</pre></div>;
     return <div className="missing" key={i}><AlertCircle size={14}/>{p.kind} · {p.availability} · {p.text}</div>;

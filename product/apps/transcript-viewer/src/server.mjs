@@ -10,6 +10,7 @@ import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {presentationContext,loadPresentation} from '../../../packages/transcript-storage/src/presentation-store.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
@@ -120,6 +121,14 @@ export async function startViewer(directory,port=0,{progress}={}){
         const query=url.searchParams.get('q')??'';
         if(query.length>256)return send(400,'text/plain','Query too long');
         return send(200,'application/json',JSON.stringify(await searchMessageKeys(directory,query)));
+      }
+      if(url.pathname==='/api/presentation'){
+        const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
+        if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d{1,4}$/.test(part))return send(404,'text/plain','Not found');
+        const refs=await presentationContext(directory,digest,message,Number(part));if(!refs)return send(404,'text/plain','Not found');
+        const result=[];
+        for(const {block,reference} of refs){const artifact=await loadPresentation(directory,reference);if(artifact)result.push({block,artifact});}
+        return send(200,'application/json',JSON.stringify(result));
       }
       if(url.pathname==='/api/archive'){
         const digest=url.searchParams.get('id')??'';

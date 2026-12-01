@@ -25,4 +25,4 @@ function renderPlainMarkdown(document,source){
   return render(tree);
 }
 
-export function renderMarkdown(document,source){return renderRichMarkdown(document,source,renderPlainMarkdown);}
+export function renderMarkdown(document,source,artifacts){return renderRichMarkdown(document,source,renderPlainMarkdown,artifacts);}
