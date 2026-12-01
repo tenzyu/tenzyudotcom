@@ -96,10 +96,10 @@ if(!GM_info.isIncognito){
       if(frame.ended&&!frame.interrupted&&frame.completed.length){
         const base=archive.snapshot(),messages={},activePath=[];
         const completed=frame.completed.filter(m=>m.role==='user'||m.role==='assistant');
-        if(!completed.some(m=>m.role==='assistant'))return;
+        if(!completed.some(m=>m.role==='assistant')){streamStatus='No completed visible plain-text assistant message';return;}
         for(const m of completed){const key='m'+activePath.length;messages[key]=m;activePath.push(key);}
         const snapshot={schemaVersion:1,id:crypto.randomUUID(),source:{provider:'chatgpt',conversationId:session.id},title:base?.title??document.title,
-          createdAt:base?.createdAt??null,updatedAt:null,exportedAt:new Date().toISOString(),
+          createdAt:null,updatedAt:null,exportedAt:new Date().toISOString(),
           capture:{method:'observed-stream',freshness:'unverified',rawRecordCount:completed.length},
           coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages,activePath,revisions:[]};
         void outbox.enqueue(snapshot).then(()=>{queued++;streamStatus='Completed visible text queued';void flush();},e=>{streamStatus='Stream persistence: '+String(e.message??e);});

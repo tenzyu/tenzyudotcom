@@ -34,6 +34,29 @@ def until(fn, description, seconds=30):
 
 def main():
     class Fixture(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.path!="/backend-api/f/conversation":
+                self.send_error(404);return
+            uid="00000000-0000-4000-8000-000000000003"
+            aid="00000000-0000-4000-8000-000000000004"
+            def message(mid,role,channel,text):
+                return dict(id=mid,author=dict(role=role),channel=channel,recipient="all",content=dict(content_type="text",parts=[text]),metadata={},status="in_progress")
+            events=[
+                dict(type="input_message",conversation_id=CID,input_message=message(uid,"user",None,"test")),
+                dict(p="",o="add",c=0,v=dict(conversation_id=CID,message=message(aid,"assistant","final",""))),
+                dict(p="/message/content/parts/0",o="append",v="受信"),
+                dict(v="成功"),
+                dict(p="",o="patch",v=[dict(p="/message/status",o="replace",v="finished_successfully")]),
+                "[DONE]"
+            ]
+            payloads=[("data: "+(event if isinstance(event,str) else json.dumps(event,ensure_ascii=False))+"\n\n").encode() for event in events]
+            self.send_response(200)
+            self.send_header("Content-Type","text/event-stream")
+            self.send_header("Content-Length",str(sum(map(len,payloads))))
+            self.end_headers()
+            for i,payload in enumerate(payloads):
+                self.wfile.write(payload);self.wfile.flush()
+                if i==2:time.sleep(2.0)
         def do_GET(self):
             if self.path=="/fixture-userscript.js":
                 body=self.user_script.encode();mime="text/javascript; charset=utf-8"
@@ -134,7 +157,12 @@ def main():
                     until(lambda:js("return document.documentElement.dataset.pendingCount==='0'"),"outbox acknowledgement")
                     js("document.querySelectorAll('[data-message-id],[data-message-author-role]').forEach(n=>{n.removeAttribute('data-message-id');n.removeAttribute('data-message-author-role');})")
                     until(lambda:json.loads(js("return document.documentElement.dataset.liveFrame || '{}'")).get("source")=="observed-network","network-only live connection")
-                    print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass"}))
+                    js("void fetch('/backend-api/f/conversation',{method:'POST'}).then(r=>r.text())")
+                    def current_live():
+                        return json.loads(js("return document.documentElement.dataset.liveFrame || '{}'"))
+                    until(lambda:current_live().get("source")=="observed-stream" and current_live().get("generating") and any(r["text"]=="受信" for r in current_live().get("rows",[])),"intermediate stream frame")
+                    until(lambda:any(s["capture"]["method"]=="observed-stream" and any(p["text"]=="受信成功" for m in s["messages"].values() for p in m["parts"]) for s in archived()),"completed stream persisted")
+                    print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass","stream":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1500:]);raise
                 finally:

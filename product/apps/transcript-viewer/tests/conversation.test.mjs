@@ -8,7 +8,7 @@ function merge(observations){
 }
 function observed(digest,ids,contents,exportedAt,coverage='partial'){
   const messages=Object.fromEntries(ids.map((id,i)=>['m'+i,{providerId:id,role:'user',parts:[{kind:'markdown',text:contents[i]}]}]));
-  return {digest,snapshot:{source:{provider:'chatgpt',conversationId:'c'},title:'Thread',exportedAt,coverage:{activePath:coverage},messages,activePath:Object.keys(messages),revisions:[]}};
+  return {digest,snapshot:{source:{provider:'chatgpt',conversationId:'c'},title:'Thread',exportedAt,capture:{method:'observed-network'},coverage:{activePath:coverage},messages,activePath:Object.keys(messages),revisions:[]}};
 }
 test('overlapping observations merge, updated content retains old version, disconnected paths do not splice',()=>{
   const first=observed('a',['1','2'],['old','before'],'2026-01-01');
@@ -39,4 +39,14 @@ test('incremental append equals rebuild, retains unique versions and ignores dup
   const other=observed('c',['4'],['different conversation'],'2026-01-03');
   other.snapshot.source={provider:'chatgpt',conversationId:'other'};
   assert.throws(()=>projection.append(other),/identity/);
+});
+
+test('stream segments retain archived history and later complete observations supersede the derived segment',()=>{
+  const a=observed('a',['1','2'],['a','b'],'2026-01-01','observed-complete');
+  const b=observed('b',['3','4'],['test','response'],'2026-01-02');b.snapshot.capture.method='observed-stream';
+  const projection=createConversationProjection();projection.append(a);projection.append(b);
+  let m=projection.value(),ids=()=>m.active.map(id=>m.entities.find(e=>e.id===id).message.providerId);
+  assert.deepEqual(ids(),['1','2','3','4']);assert.equal(m.paths[1].label,'Observed stream segment');
+  projection.append(observed('c',['1','2','3','4'],['a','b','test','response'],'2026-01-03','observed-complete'));m=projection.value();
+  assert.deepEqual(ids(),['1','2','3','4']);
 });

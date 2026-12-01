@@ -78,8 +78,9 @@ export async function readConversationStream(response,conversationId,emit,report
   const reducer=createStreamReducer(conversationId),decoder=new TextDecoder('utf-8',{fatal:true}),shapes=new Set();
   let pending='',data=[],size=0,last=0,finished=false;
   function publish(force=false){
-    const now=Date.now();if(!force&&now-last<150)return;last=now;
-    const v=reducer.view();if(v.confirmed&&!v.invalid)emit({...v,completed:force?v.completed:[]});
+    const now=Date.now();const v=reducer.view();if(!v.confirmed||v.invalid||!force&&!v.rows.length)return;
+    if(!force&&now-last<150)return;last=now;
+    emit({...v,completed:force?v.completed:[]});
   }
   function line(raw){
     const s=raw.endsWith('\r')?raw.slice(0,-1):raw;
