@@ -1,10 +1,11 @@
+import {renderRichMarkdown} from './rich-markdown.mjs';
 import {unified} from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import {toHast} from 'mdast-util-to-hast';
 const parser=unified().use(remarkParse).use(remarkGfm);
 const tags=new Set('p h1 h2 h3 h4 h5 h6 strong em del ul ol li blockquote pre code hr br table thead tbody tr th td sup section span input'.split(' '));
-export function renderMarkdown(document,source){
+function renderPlainMarkdown(document,source){
   const tree=toHast(parser.parse(source),{allowDangerousHtml:true});
   function render(node){
     if(node.type==='text'||node.type==='raw')return document.createTextNode(node.value);
@@ -23,3 +24,5 @@ export function renderMarkdown(document,source){
   }
   return render(tree);
 }
+
+export function renderMarkdown(document,source){return renderRichMarkdown(document,source,renderPlainMarkdown);}

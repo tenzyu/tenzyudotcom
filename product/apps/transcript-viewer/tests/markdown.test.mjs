@@ -15,3 +15,25 @@ test('GFM is readable and untrusted markup cannot load resources or execute',()=
   assert.ok(main.textContent.includes('<script>bad()</script>'));
   dom.window.close();
 });
+
+test('archived rich layouts render static structure without executing actions or loading resources',()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  main.append(renderMarkdown(d,'## Result\n\n<card><grid columns={2}><grid-item><caption>Latency</caption><title>20 ms</title></grid-item><grid-item><caption>Throughput</caption><text>200</text></grid-item></grid><row><button onClick={()=>alert(1)}>Apply</button><AsyncImage query="secret"/></row><svg viewBox="0 0 100 30"><rect x={0} y={0} width={100} height={30} fill="#123456"/><text x={50} y={20}>Graph</text></svg></card>'));
+  assert.equal(main.querySelector('h2').textContent,'Result');
+  assert.equal(main.querySelectorAll('.rich-grid-item').length,2);
+  assert.equal(main.querySelector('.rich-title').textContent,'20 ms');
+  assert.equal(main.querySelector('.rich-button').getAttribute('aria-disabled'),'true');
+  assert.equal(main.querySelector('svg rect').getAttribute('fill'),'#123456');
+  assert.equal(main.querySelector('svg text').textContent,'Graph');
+  assert.equal(main.querySelectorAll('[onclick],[src],[href],script,img').length,0);
+  assert.ok(!main.textContent.includes('<card>'));
+  dom.window.close();
+});
+test('code examples retain source and arbitrary HTML remains inert',()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  main.append(renderMarkdown(d,'\x60\x60\x60jsx\n<card><text>sample</text></card>\n\x60\x60\x60\n\n<card><text>actual</text><script>bad()</script><img src=x onerror=bad()></card>'));
+  assert.ok(main.querySelector('pre code').textContent.includes('<card>'));
+  assert.equal(main.querySelectorAll('.rich-card').length,1);
+  assert.equal(main.querySelectorAll('script,img,[onerror]').length,0);
+  dom.window.close();
+});
