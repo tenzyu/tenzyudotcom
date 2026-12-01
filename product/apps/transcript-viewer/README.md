@@ -15,7 +15,7 @@ Open the loopback URL printed by the command. Use the same archive directory as 
 
 ## Live sync
 
-Keep the userscript and receiver running. Select a live conversation in the sidebar to see the current browser display while a response is generated. Live previews expire after the source stops sending updates. Only observed conversation responses enter the archive or JSON exports.
+Keep the userscript and receiver running. Select a live conversation in the sidebar to see the current browser display while a response is generated. Live previews expire 90 seconds after the source stops sending updates. The preview uses a bounded temporary database record and is not included in original JSON downloads. Only observed conversation responses enter the archive or JSON exports.
 
 ## Organize conversations
 

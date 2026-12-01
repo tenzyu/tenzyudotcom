@@ -78,7 +78,7 @@ function WorkGroup({row,source,inspect,expanded}){
   useEffect(()=>setOpen(expanded),[expanded]);
   const summary=useMemo(()=>activitySummary(row.entries),[row.entries]);
   return <section className="work-group" data-event={row.id}><button type="button" className="work-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<ChevronDown size={16}/>:<ChevronRight size={16}/>}<Activity size={16}/><strong>{summary.calls?summary.calls+' tool '+(summary.calls===1?'call':'calls'):'Tool activity'}</strong><span>{summary.results} results{summary.omitted?' · '+summary.omitted+' partial':''}</span><span className="work-names">{summary.tools.slice(0,2).join(', ')}{summary.tools.length>2?' +'+(summary.tools.length-2):''}</span></button>
-  {open&&<div className="work-content">{row.entries.slice(0,limit).map(e=><ToolEntry key={e.id} entry={e} source={source} inspect={inspect} expanded={expanded}/>)}{row.entries.length>limit&&<button className="quiet" onClick={()=>setLimit(n=>n+50)}>Show more activity</button>}</div>}</section>;
+  {open&&<div className="work-content">{row.entries.slice(0,limit).map(e=><ToolEntry key={e.key??e.id} entry={e} source={source} inspect={inspect} expanded={expanded}/>)}{row.entries.length>limit&&<button className="quiet" onClick={()=>setLimit(n=>n+50)}>Show more activity</button>}</div>}</section>;
 }
 function Inspector({value,onClose}){
   const dialog=useRef(null),raw=useRef(null);
@@ -113,7 +113,7 @@ function App(){
   const inspect=(title,data)=>setInspection({title,text:typeof data==='string'?data:JSON.stringify(data,null,2)});
   function choose(g){setLiveChoice(null);if(key(g)===selected)return;setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
   useEffect(()=>{
-    let live=true,generation=null,loadingList=false,wanted=null;
+    let live=true,generation=null,loadingList=false,wanted=null,retryTimer=null;
     const stream=new EventSource('/api/events');
     async function reconcileList(){
       if(loadingList)return;loadingList=true;
@@ -126,13 +126,13 @@ function App(){
           if(!d.unchanged){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}
           if(wanted===target)wanted=generation;
         }
-      }catch(e){if(live)setIndexError(e.message)}
+      }catch(e){if(live){setIndexError(e.message);clearTimeout(retryTimer);retryTimer=setTimeout(()=>{void reconcileList();},1000);}}
       finally{loadingList=false;}
     }
     stream.onopen=()=>{if(live)setSyncConnected(true);};
     stream.onmessage=event=>{if(!live)return;const state=JSON.parse(event.data);setLiveFrames(old=>JSON.stringify(old)===JSON.stringify(state.frames)?old:state.frames);wanted=state.generation;void reconcileList();};
     stream.onerror=()=>{if(live)setSyncConnected(false);};
-    return()=>{live=false;stream.close();};
+    return()=>{live=false;clearTimeout(retryTimer);stream.close();};
   },[]);
   useEffect(()=>{
     let live=true;
@@ -163,6 +163,7 @@ function App(){
     return()=>{live=false};
   },[threadQuery,signature]);
   const rows=useMemo(()=>timelineRows(entries,{filter,query:find,matches:threadMatches?.query===find.trim()?threadMatches.keys:null}),[entries,filter,find,threadMatches]);
+  useEffect(()=>{if(liveChoice&&!liveFrames.some(f=>f.conversationId===liveChoice))setLiveChoice(null);},[liveFrames,liveChoice]);
   const liveFrame=liveFrames.find(f=>f.conversationId===liveChoice)||(!liveChoice&&path==='merged'?liveFrames.find(f=>f.conversationId===group?.source.conversationId)||(!group?liveFrames[0]:null):null);
   const visible=rows.slice(Math.max(0,rows.length-limit));
   useLayoutEffect(()=>{const el=viewport.current;if(!el)return;if(prepend.current!=null){el.scrollTop=el.scrollHeight-prepend.current.height+prepend.current.top;prepend.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[rows,limit,selected,liveFrame]);
@@ -195,7 +196,7 @@ function App(){
       {!visible.length&&<div className="empty-small">No matching events.</div>}
       {visible.map(row=>row.kind==='tools'?<WorkGroup key={row.id} row={row} source={group?.source} inspect={inspect} expanded={expanded}/>:row.kind==='activity'?<div key={row.id} className="narration"><Activity size={15}/><div><Parts entry={row.entries[0]} source={group?.source} inspect={inspect}/><IconButton icon={Braces} label="Activity JSON" onClick={()=>inspect('Activity',row.entries[0])}/></div></div>:<Message key={row.id} entry={row.entries[0]} source={group?.source} inspect={inspect}/>)}
       <div className="end-note">{visible.length} of {rows.length} rows · Source order preserved</div></div>}
-    {liveFrame&&<section className="live-preview"><header><Activity size={16}/><strong>{liveFrame.title||"Live conversation"}</strong><span>{liveFrame.generating?"Generating…":"Live preview"}</span></header><p>Current browser display. Not part of the saved archive.</p>{liveFrame.rows.map(row=><div className="live-row" key={row.id}><strong>{row.role==="user"?"You":"Assistant"}</strong><div>{row.text}</div></div>)}</section>}
+    {liveFrame&&<section className="live-preview"><header><Activity size={16}/><strong>{liveFrame.title||"Live conversation"}</strong><span>{liveFrame.generating?"Generating…":"Live preview"}</span></header><p>Current browser display. This preview is not saved as an archive observation.</p>{liveFrame.rows.map(row=><div className="live-row" key={row.id}><strong>{row.role==="user"?"You":"Assistant"}</strong><div>{row.text}</div></div>)}</section>}
     </div>{(data||liveFrame)&&!atEnd&&<button className="jump" onClick={()=>{follow.current=true;viewport.current.scrollTop=viewport.current.scrollHeight}}><ArrowDown size={16}/> Latest</button>}</main>
     <Inspector value={inspection} onClose={()=>setInspection(null)}/></div>;
 }

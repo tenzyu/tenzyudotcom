@@ -83,7 +83,7 @@ def main():
             browser=os.environ.get("TRANSCRIPT_BROWSER","firefox")
             driver_name="geckodriver" if browser=="firefox" else "chromedriver"
             with open(tmp/"driver.log","w+") as log:
-                driver=subprocess.Popen([driver_name,"--port","4445"],stdout=log,stderr=log)
+                driver=subprocess.Popen([driver_name,"--port=4445"],stdout=log,stderr=log)
                 session=None
                 def request(method,path,body=None):
                     req=urllib.request.Request("http://127.0.0.1:4445"+path,

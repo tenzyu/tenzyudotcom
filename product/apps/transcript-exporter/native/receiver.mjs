@@ -21,7 +21,7 @@ export async function startReceiver({directory,token,port=17383}){
     if(req.headers.host!==host||actual.length!==expected.length||!timingSafeEqual(actual,expected)){
       return send(403,{ok:false,error:'Forbidden'});
     }
-    const url=new URL(req.url,'http://'+host);
+    let url;try{if(!req.url?.startsWith('/')||req.url.startsWith('//'))throw Error('Invalid URL');url=new URL(req.url,'http://'+host);}catch{return send(400,{ok:false,error:'Invalid URL'});}
     if(url.origin!=='http://'+host)return send(403,{ok:false,error:'Forbidden'});
     if(req.method==='POST'&&url.pathname==='/v1/live'){
       if(req.headers['content-type']?.split(';')[0]!=='application/json')return send(415,{ok:false,error:'Unsupported content type'});

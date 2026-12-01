@@ -68,11 +68,11 @@ if(!GM_info.isIncognito){
         if(result){queued++;acquisition='Queued '+result.coverage;void flush();}
         else acquisition=archive.networkError()??'No new snapshot';
         const session=archive.route();
-        if(!hasDom||!session||pagination===session||interaction||document.visibilityState!=='visible')return;
+        if(!hasDom||!session||interaction||document.visibilityState!=='visible')return;
         let cursor;
         try{cursor=archive.cursor();}catch{return;}
         if(cursor===null){const snapshot=archive.snapshot();if(snapshot)revisionStatus=discoverRevision(document,snapshot,session);prefetchCurrent();return;}
-        if(cursor===undefined)return;
+        if(cursor===undefined||pagination===session)return;
         pagination=session;
         const before=interaction;
         const check=()=>{if(archive.route()!==session||interaction!==before||generationActive()||document.visibilityState!=='visible')throw new Error('Pagination interrupted');};

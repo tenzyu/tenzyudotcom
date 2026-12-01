@@ -104,6 +104,15 @@ def main():
             eid=element["element-6066-11e4-a52e-4f735466cecf"]
             request("POST",session+"/element/"+eid+"/value",{"text":str(sample)})
             until(lambda:js("return document.querySelector('.file-status')?.textContent.includes('Archived.')"),"attachment archive")
+            frame=dict(session="00000000-0000-4000-8000-000000000001",sequence=1,conversationId=CID,title="Fixture thread",generating=True,rows=[dict(id="00000000-0000-4000-8000-000000000002",role="assistant",text="Streaming preview")])
+            def live(data):
+                subprocess.run(["node","--input-type=module","-e","import {putLiveFrame} from './product/packages/transcript-storage/src/live.mjs'; await putLiveFrame(process.argv[1],JSON.parse(process.argv[2]));",str(tmp),json.dumps(data)],cwd=ROOT.parents[2],check=True,timeout=30)
+            live(frame)
+            until(lambda:js("return document.querySelector('.live-preview')?.textContent.includes('Streaming preview')"),"live preview received")
+            frame["sequence"]=2
+            frame["rows"][0]["text"]="Streaming preview updated"
+            live(frame)
+            until(lambda:js("return document.querySelector('.live-preview')?.textContent.includes('Streaming preview updated')"),"live preview increment")
             ingest(fixture(True))
             until(lambda:js("return document.body.textContent.includes('New observed message')"),"live update")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
