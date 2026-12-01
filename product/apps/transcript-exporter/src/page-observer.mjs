@@ -1,5 +1,6 @@
 import {matchRequest} from '../../../packages/transcript-core/src/chatgpt.mjs';
 import {conversationId} from './capture.mjs';
+import {routeShape,streamShape} from './diagnostic-probe.mjs';
 
 export const CAPTURE_EVENT='tenzyu:transcript-response:v1';
 export const READY_EVENT='tenzyu:transcript-tap-ready:v1';
@@ -23,9 +24,9 @@ async function boundedText(response){
     void reader.cancel().catch(()=>{});
   }
 }
-export function observeFetch(page,emit){
+export function observeFetch(page,emit,{observeStream}={}){
   const original=page.fetch;
-  let inflight=0;
+  let inflight=0,streamInFlight=0;
   function observed(...args){
     const result=Reflect.apply(original,this,args);
     try{
@@ -33,7 +34,20 @@ export function observeFetch(page,emit){
       const url=new URL(typeof input==='string'||input instanceof URL?input:input.url,page.location.href).href;
       const method=String(init?.method??input?.method??'GET').toUpperCase();
       const match=matchRequest({url,method});
-      if(!match||inflight>=4)return result;
+      if(!match){
+        if(observeStream&&method==='POST'&&new URL(url).origin===new URL(page.location.href).origin&&/^\/backend-(?:api|anon)\//.test(new URL(url).pathname)&&streamInFlight<1){
+          streamInFlight++;
+          void result.then(async response=>{
+            if(response.status!==200||response.redirected||response.url!==url||!/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type')??''))return;
+            const route=routeShape(url);
+            observeStream({route,method,format:'SSE',shapes:[]});
+            const shapes=await streamShape(response.clone());
+            observeStream({route,method,format:'SSE',shapes});
+          }).catch(()=>{}).finally(()=>{streamInFlight--;});
+        }
+        return result;
+      }
+      if(inflight>=4)return result;
       inflight++;
       void result.then(async response=>{
         if(response.status!==200||response.redirected||response.url!==url||

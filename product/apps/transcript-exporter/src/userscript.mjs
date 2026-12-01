@@ -3,6 +3,7 @@ import {createOutbox} from './archive-outbox.mjs';
 import {createAutoArchive} from './auto-archive.mjs';
 import {acquireHistory} from './acquire.mjs';
 import {CAPTURE_EVENT,READY_EVENT} from './page-observer.mjs';
+import {domProbe,PROBE_REQUEST,PROBE_RESULT} from './diagnostic-probe.mjs';
 import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-prefetch.mjs';
 import {createMessageJump,discoverRevision} from './source-navigation.mjs';
 import {createLivePublisher,liveFrame} from './live-sync.mjs';
@@ -117,11 +118,17 @@ if(!GM_info.isIncognito){
     if(!/^[a-f0-9]{64}$/.test(token.trim()))return alert('Invalid receiver token');
     await GM.setValue('receiver-token',token.trim());await flush();schedule();
   });
+  let pageProbe=null;
+  document.addEventListener(PROBE_RESULT,event=>{
+    if(typeof event.detail!=='string'||event.detail.length>8192)return;
+    try{pageProbe=JSON.parse(event.detail);}catch{}
+  });
   GM_registerMenuCommand('Transcript archive status',async()=>{
     const route=archive.route();
     const pending=await outbox.count();
+    pageProbe=null;document.dispatchEvent(new Event(PROBE_REQUEST));
     alert([
-      'Transcript Archive 0.4.1',
+      'Transcript Archive 0.4.2',
       'Live sync: '+liveStatus,
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,
@@ -130,6 +137,9 @@ if(!GM_info.isIncognito){
       'Author role nodes: '+document.querySelectorAll('[data-message-author-role]').length,
       'Combined nodes: '+document.querySelectorAll('[data-message-id][data-message-author-role]').length,
       'Visible messages: '+visibleNodes().length,
+      'Page realm DOM: '+(pageProbe?JSON.stringify(pageProbe.dom):'No probe response'),
+      'Userscript realm DOM: '+JSON.stringify(domProbe(document)),
+      'Observed stream schemas: '+(pageProbe?JSON.stringify(pageProbe.streams):'Unavailable'),
       'Generation active: '+generationActive(),
       'Network tap ready: '+tapReady,
       'Observed responses: '+received,

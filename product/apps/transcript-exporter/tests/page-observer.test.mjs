@@ -14,3 +14,24 @@ test('ordinary allowed fetch is observed without changing original promise or re
   assert.equal((await captured).response,body);
   restore();assert.equal(page.fetch(url),promise);
 });
+
+test('stream diagnostics retain only route and schema keys, not message content or request data',async()=>{
+  const {eventShape,routeShape,streamShape}=await import('../src/diagnostic-probe.mjs');
+  const url='https://chatgpt.com/backend-api/f/conversation?token=secret';
+  const body='data: {"type":"secret-type","message":{"text":"private"},"secret-key":"private"}\n\ndata: {"p":"private","o":"private","v":"private"}\n\ndata: [DONE]\n\n';
+  const response=new Response(body,{headers:{'Content-Type':'text/event-stream'}});
+  Object.defineProperty(response,'url',{value:url});
+  const promise=Promise.resolve(response),page={location:{href:'https://chatgpt.com/c/'+id},fetch:()=>promise};
+  let finish;const done=new Promise(r=>finish=r);
+  const reports=[];
+  const restore=observeFetch(page,()=>assert.fail('stream is not a snapshot'),{observeStream:r=>{reports.push(r);if(r.shapes.length)finish();}});
+  assert.equal(page.fetch(url,{method:'POST',body:'private request'}),promise);
+  assert.equal(await (await promise).text(),body);
+  await done;
+  assert.equal(reports.at(-1).route,'/backend-api/f/conversation');
+  assert.deepEqual(reports.at(-1).shapes,['message,type,:other','o,p,v','[DONE]']);
+  assert.ok(!JSON.stringify(reports).includes('private'));assert.ok(!JSON.stringify(reports).includes('secret'));
+  assert.deepEqual(eventShape({unknown:'private'}),[':other']);
+  assert.equal(routeShape('https://chatgpt.com/backend-api/unknown-token'),' /backend-api/:segment'.trim());
+  restore();
+});
