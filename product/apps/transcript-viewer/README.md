@@ -28,7 +28,7 @@ The userscript captures individually matched rendered blocks from the open sourc
 
 ## Rich content
 
-Archived rich layouts and resolved static diagrams render locally. Diagrams with unresolved geometry are not rendered as partial figures. Interactive controls and unavailable media are shown as read-only representations; open the source conversation for the original interaction.
+Absolute HTTP(S) links open only on explicit navigation in a separate tab without a referrer or opener. Unknown destinations, provider-only references and unsupported schemes remain inert. Short user messages size to their content; long content wraps at the reading width. Code keeps its whitespace and has a copy action; wide tables scroll inside the message. Archived rich layouts and resolved static diagrams render locally. Diagrams with unresolved geometry are not rendered as partial figures. Interactive controls and unavailable media are shown as read-only representations; open the source conversation for the original interaction.
 
 ## Browse conversations
 

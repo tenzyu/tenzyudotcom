@@ -5,7 +5,7 @@ import {Input} from '@tenzyu/ui/input';
 import {NativeSelect,NativeSelectOption} from '@tenzyu/ui/native-select';
 import {Collapsible,CollapsibleTrigger,CollapsibleContent} from '@tenzyu/ui/collapsible';
 import {Popover,PopoverTrigger,PopoverContent,PopoverTitle} from '@tenzyu/ui/popover';
-import {Archive,Search,ChevronDown,ChevronRight,PanelLeft,FileText,Download,Copy,Code2,Braces,Paperclip,ExternalLink,ArrowDown,Activity,Clock,Upload,X,MessageSquare,AlertCircle,Star,Folder} from 'lucide-react';
+import {Archive,Search,ChevronDown,ChevronRight,PanelLeft,FileText,Download,Copy,Check,Code2,Braces,Paperclip,ExternalLink,ArrowDown,Activity,Clock,Upload,X,MessageSquare,AlertCircle,Star,Folder} from 'lucide-react';
 import {renderMarkdown} from './markdown.mjs';
 import {evidenceForTimeline,normalizeEvidence} from '../../../packages/transcript-core/src/rendered-evidence.mjs';
 import {artifactBlocks} from '../../../packages/transcript-core/src/rich-source.mjs';
@@ -27,8 +27,9 @@ const pathKey=p=>JSON.stringify([p.digest,p.label]);
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 function IconButton({icon:Icon,label,children,...props}){return <Button variant="ghost" size="icon-xs" type="button" className="action" title={label} aria-label={label} {...props}><Icon size={14}/>{children}</Button>}
 function useDebounce(value){const [result,set]=useState(value);useEffect(()=>{const t=setTimeout(()=>set(value),250);return()=>clearTimeout(t)},[value]);return result;}
-const Markdown=memo(function Markdown({text,entry,index}){
+const Markdown=memo(function Markdown({text,entry,index,source}){
   const host=useRef(null),[saved,setSaved]=useState(null);
+  const sourceURL=originalURL(source,entry?.message.providerId);
   const observed=entry?.observations.at(-1),eligible=useMemo(()=>artifactBlocks(text).length>0,[text]);
   const endpoint=eligible&&observed?'/api/presentation?'+new URLSearchParams({id:observed.digest,message:observed.messageId,part:String(index)}):null;
   useEffect(()=>{
@@ -37,24 +38,31 @@ const Markdown=memo(function Markdown({text,entry,index}){
     refresh();window.addEventListener('transcript-archive-changed',refresh);
     return()=>{active=false;window.removeEventListener('transcript-archive-changed',refresh);};
   },[endpoint]);
-  useLayoutEffect(()=>{try{host.current.replaceChildren(renderMarkdown(document,text,new Map(saved?.endpoint===endpoint?saved.rows.map(r=>[r.block,r.artifact]):[])));}catch{host.current.textContent=text;}},[text,endpoint,saved]);
+  useLayoutEffect(()=>{try{host.current.replaceChildren(renderMarkdown(document,text,new Map(saved?.endpoint===endpoint?saved.rows.map(r=>[r.block,r.artifact]):[]),sourceURL));}catch{host.current.textContent=text;}},[text,endpoint,saved,sourceURL]);
   return <div className="markdown" ref={host}/>;
 });
-function Pretty({text}){let value=text;try{value=JSON.stringify(JSON.parse(text),null,2)}catch{}return <pre className="payload">{value||'No content was captured.'}</pre>}
+function CopyAction({text,label='Copy',...props}){
+  const [status,setStatus]=useState(''),timer=useRef(null);
+  useEffect(()=>()=>clearTimeout(timer.current),[]);
+  async function copy(){clearTimeout(timer.current);try{await navigator.clipboard.writeText(text);setStatus('Copied');}catch{setStatus('Copy failed; select and copy the text');}timer.current=setTimeout(()=>setStatus(''),2000);}
+  return <><IconButton {...props} icon={status==='Copied'?Check:Copy} label={label} title={status||label} onClick={copy}/><span className={status&&status!=='Copied'?'copy-error':'sr-only'} role="status">{status}</span></>;
+}
+function Payload({text,language='Output'}){return <section className="payload-panel"><div className="content-panel-head"><span>{language}</span><CopyAction text={text} label={'Copy '+language.toLowerCase()}/></div><pre className="payload" tabIndex={0}>{text||'No content was captured.'}</pre></section>}
+function Pretty({text,language}){let value=text;try{value=JSON.stringify(JSON.parse(text),null,2)}catch{}return <Payload text={value} language={language}/>}
 function Attachment({part,entry,index,source,inspect}){
   const data=partData(part),observed=entry.observations.at(-1),file=useRef(null);
-  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false),[candidates,setCandidates]=useState(null),[archived,setArchived]=useState(null);
+  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false),[candidates,setCandidates]=useState(null),[archived,setArchived]=useState(null),[statusError,setStatusError]=useState(false);
   const url=observed?'/api/attachment?'+new URLSearchParams({id:observed.digest,message:observed.messageId,part:String(index)}):null;
   const canAttach=!!(url&&data&&part.availability==='reference-only'&&typeof data.id==='string'&&/^file[-_][A-Za-z0-9_-]{1,128}$/.test(data.id)&&typeof data.name==='string'&&!!data.name);
   useEffect(()=>{
     if(!canAttach)return;
     let live=true;
-    const refresh=()=>{void json(url.replace('/api/attachment','/api/attachment-status')).then(result=>{if(live)setArchived(result.archived);},()=>{if(live)setArchived(null);});};
+    const refresh=()=>{void json(url.replace('/api/attachment','/api/attachment-status')).then(result=>{if(live){setArchived(result.archived);setStatusError(false);}},()=>{if(live){setArchived(null);setStatusError(true);}});};
     refresh();window.addEventListener('transcript-archive-changed',refresh);
     return()=>{live=false;window.removeEventListener('transcript-archive-changed',refresh);};
   },[url,canAttach]);
   if(!data||!observed)return <div className="missing"><Paperclip size={15}/>{part.text||'Attachment unavailable'}</div>;
-  async function retrieve(){setBusy(true);setStatus('');try{download(await (await api(url)).blob(),data.name||'attachment');setStatus('Saved a copy to Downloads.');}catch{setStatus('Not archived. Open in ChatGPT to download, then find the download here.');}finally{setBusy(false)}}
+  async function retrieve(){setBusy(true);setStatus('');try{download(await (await api(url)).blob(),data.name||'attachment');setStatus('Download requested.');}catch(e){setStatus('Download failed: '+e.message);}finally{setBusy(false)}}
   async function findDownload(){setBusy(true);setStatus('');try{const rows=await json(url.replace('/api/attachment','/api/download-candidates'));setCandidates(rows);if(!rows.length)setStatus('No matching download found. Open in ChatGPT or select a local file.');}catch(e){setStatus(e.message)}finally{setBusy(false)}}
   async function moveDownload(candidate){setBusy(true);setStatus('');try{const result=await post(url.replace('/api/attachment','/api/adopt-attachment'),candidate);setCandidates(null);setArchived(true);setStatus(result.moved?'Archived. Original download moved into the archive.':'Archived, but the Downloads copy was retained because removal was unsafe or failed.');}catch(e){setStatus(e.message)}finally{setBusy(false)}}
   async function attach(e){const selected=e.target.files?.[0];e.target.value='';if(!selected)return;setBusy(true);setStatus('');try{
@@ -62,7 +70,7 @@ function Attachment({part,entry,index,source,inspect}){
     if(data.size!=null&&selected.size!==data.size)throw Error('Size differs from the observed file.');
     await api(url,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Transcript-Attachment':'1'},body:selected});setArchived(true);setStatus('Archived. Available for download.');
   }catch(e){setStatus(e.message)}finally{setBusy(false)}}
-  return <div className="attachment"><div className="file-icon"><FileText size={21}/></div><div className="file-info"><strong>{data.name||'Attachment'}</strong><small>{[data.mime,data.size==null?null:new Intl.NumberFormat(undefined,{style:'unit',unit:'byte',notation:'compact'}).format(data.size),archived===true?'Archived':archived===false?'On demand':'Checking…'].filter(Boolean).join(' · ')}</small></div><div className="file-actions">
+  return <div className="attachment"><div className="file-icon"><FileText size={21}/></div><div className="file-info"><strong title={data.name||'Attachment'}>{data.name||'Attachment'}</strong><small>{[data.mime,data.size==null?null:new Intl.NumberFormat(undefined,{style:'unit',unit:'byte',notation:'compact'}).format(data.size),!canAttach?'Reference only':statusError?'Status unavailable':archived===true?'Archived':archived===false?'On demand':'Checking…'].filter(Boolean).join(' · ')}</small></div><div className="file-actions">
   {canAttach&&<>{archived===true?<><a className="action" href={url+'&view=1'} target="_blank" rel="noreferrer" title="Open archived file without saving a copy">Open local</a><IconButton icon={Download} label="Download archived file" disabled={busy} onClick={retrieve}/></>:<button className="action" disabled={busy} onClick={findDownload}>Find download</button>}<IconButton icon={Upload} label="Attach local file" disabled={busy} onClick={()=>file.current.click()}/><input ref={file} type="file" hidden onChange={attach}/></>}
   {originalURL(source)&&<a className="action" href={originalURL(source,entry.message.providerId)} target="_blank" rel="noreferrer" title="Open source message in ChatGPT" aria-label="Open original conversation"><ExternalLink size={15}/><span>ChatGPT</span></a>}
   <IconButton icon={Braces} label="Attachment metadata" onClick={()=>inspect('Attachment',{...data,source:observed,partIndex:index})}/></div>{status&&<p role="status" className="file-status">{status}</p>}{candidates?.length>0&&<div className="download-candidates"><p>Choose the matching download to move it into the archive.</p>{candidates.map(candidate=><div key={candidate.name}><span>{candidate.name} · {date(candidate.modifiedAt)}</span><button className="quiet" disabled={busy} onClick={()=>moveDownload(candidate)}>Move into archive</button></div>)}<button className="action" onClick={()=>setCandidates(null)}>Cancel</button></div>}</div>;
@@ -70,9 +78,9 @@ function Attachment({part,entry,index,source,inspect}){
 function Parts({entry,source,inspect}){
   return entry.message.parts.map((p,i)=>{
     if(p.kind==='file')return <Attachment key={i} part={p} entry={entry} index={i} source={source} inspect={inspect}/>;
-    if(['markdown','commentary','writing-block'].includes(p.kind))return <Markdown key={i} text={p.text} entry={entry} index={i}/>;
-    if(p.kind==='tool-call'||p.kind==='tool-result'){const data=partData(p);return <div className="tool-payload" key={i}><div className="label">{p.kind==='tool-call'?'Input':'Output'}{data?.omitted?' · Partial or omitted':''}{p.availability!=='inline'?' · '+p.availability:''}</div><Pretty text={typeof data?.text==='string'?data.text:p.text}/></div>;}
-    if(p.kind==='code')return <div key={i}><div className="label">{p.language||'Code'}</div><pre className="payload">{p.text}</pre></div>;
+    if(['markdown','commentary','writing-block'].includes(p.kind))return <Markdown key={i} text={p.text} entry={entry} index={i} source={source}/>;
+    if(p.kind==='tool-call'||p.kind==='tool-result'){const data=partData(p);return <div className="tool-payload" key={i}><Pretty language={(p.kind==='tool-call'?'Input':'Output')+(data?.omitted?' · Partial or omitted':'')+(p.availability!=='inline'?' · '+p.availability:'')} text={typeof data?.text==='string'?data.text:p.text}/></div>;}
+    if(p.kind==='code')return <Payload key={i} text={p.text} language={p.language||'Code'}/>;
     return <div className="missing" key={i}><AlertCircle size={14}/>{p.kind} · {p.availability} · {p.text}</div>;
   });
 }
@@ -81,20 +89,20 @@ function Message({entry,source,inspect}){
   return <section className={'message '+(user?'user':'assistant')} data-event={entry.id}>
     <div className="message-meta"><span className="speaker">{user?'You':'Assistant'}</span>{entry.provisional?<small>Live · not archived</small>:<time title={m.createdAt||''}>{date(m.createdAt)}</time>}</div>
     <div className="message-body"><Parts entry={entry} source={source} inspect={inspect}/></div>
-    <div className="message-actions"><IconButton icon={Copy} label="Copy message" onClick={()=>navigator.clipboard.writeText(m.parts.map(p=>p.text).join('\n\n')).catch(()=>inspect('Message text',m.parts.map(p=>p.text).join('\n\n')))}/><IconButton icon={Braces} label="Message JSON" onClick={()=>inspect('Observed message',entry)}/></div>
+    <div className="message-actions"><CopyAction label="Copy message" text={m.parts.map(p=>p.text).join('\n\n')}/><IconButton icon={Braces} label="Message JSON" onClick={()=>inspect('Observed message',entry)}/></div>
   </section>;
 }
 function ToolEntry({entry,source,inspect,expanded}){
-  const [open,setOpen]=useState(expanded),[loaded,setLoaded]=useState(null),[error,setError]=useState('');
+  const [open,setOpen]=useState(expanded),[loaded,setLoaded]=useState(null),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   useEffect(()=>setOpen(expanded),[expanded]);
   const lazy=entry.message.parts.some(p=>p.lazy);
   useEffect(()=>{if(!open||!lazy||loaded)return;let live=true;
-    json(messageURL(entry)).then(message=>{if(live){setLoaded(message);setError('');}},e=>{if(live)setError(e.message)});
+    setError('');json(messageURL(entry)).then(message=>{if(live){setLoaded(message);setError('');}},e=>{if(live)setError(e.message)});
     return()=>{live=false};
-  },[open,lazy,loaded,entry]);
+  },[open,lazy,loaded,entry,retry]);
   const p=entry.message.parts.find(p=>p.kind==='tool-call'||p.kind==='tool-result'),data=p&&partData(p);
   return <div className="tool-entry"><Button variant="ghost" size="xs" className="tool-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<Code2 size={15}/><span className="tool-name">{p?toolLabel(p):'Tool event'}</span><span className="tool-type">{p?.kind==='tool-call'?'Input':'Result'}</span>{(data?.omitted||p?.availability!=='inline')&&<span className="warning">Partial</span>}<time>{date(entry.message.createdAt)}</time></Button>
-  {open&&<div className="tool-detail">{lazy&&!loaded?<p role="status">{error||'Loading tool payload…'}</p>:<><Parts entry={loaded?{...entry,message:loaded}:entry} source={source} inspect={inspect}/><IconButton icon={Braces} label="Tool event JSON" onClick={()=>inspect('Tool event',loaded?{...entry,message:loaded}:entry)}>JSON</IconButton></>}</div>}</div>;
+  {open&&<div className="tool-detail">{lazy&&!loaded?<div role="status">{error?<>{error} <Button variant="outline" size="xs" onClick={()=>setRetry(n=>n+1)}>Retry</Button></>:'Loading tool payload…'}</div>:<><Parts entry={loaded?{...entry,message:loaded}:entry} source={source} inspect={inspect}/><IconButton icon={Braces} label="Tool event JSON" onClick={()=>inspect('Tool event',loaded?{...entry,message:loaded}:entry)}>JSON</IconButton></>}</div>}</div>;
 }
 function WorkGroup({row,source,inspect,expanded}){
   const [open,setOpen]=useState(expanded),[limit,setLimit]=useState(50);
@@ -113,7 +121,7 @@ function ActivityEntry({entry,source,inspect}){
 function Inspector({value,onClose}){
   const dialog=useRef(null),raw=useRef(null);
   useEffect(()=>{if(value&&!dialog.current.open)dialog.current.showModal();else if(!value&&dialog.current.open)dialog.current.close();},[value]);
-  return <dialog ref={dialog} onClose={onClose} className="inspector"><div className="inspector-head"><strong>{value?.title}</strong><IconButton icon={Copy} label="Copy JSON" onClick={()=>navigator.clipboard.writeText(raw.current.textContent).catch(()=>raw.current.focus())}/><IconButton icon={X} label="Close inspector" onClick={onClose}/></div><pre ref={raw} tabIndex={0}>{value?.text}</pre></dialog>;
+  return <dialog ref={dialog} onClose={onClose} className="inspector"><div className="inspector-head"><strong>{value?.title}</strong><CopyAction label="Copy JSON" text={value?.text??''}/><IconButton icon={X} label="Close inspector" onClick={onClose}/></div><pre ref={raw} tabIndex={0}>{value?.text}</pre></dialog>;
 }
 const emptyOrganization={labels:[],sidebarWidth:258};
 function OrganizationEditor({source,label,onSave,groupNames,knownTags}){

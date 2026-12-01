@@ -11,7 +11,10 @@ test('GFM is readable and untrusted markup cannot load resources or execute',()=
   assert.equal(main.querySelector('table td').textContent,'one');
   assert.equal(main.querySelector('pre code').textContent.trim(),'alert(1)');
   assert.ok(main.querySelector('input').checked&&main.querySelector('input').disabled);
-  assert.equal(main.querySelectorAll('script,img,a,[src],[href],[onerror]').length,0);
+  assert.equal(main.querySelectorAll('script,img,[src],[onerror]').length,0);
+  assert.equal(main.querySelector('a').href,'https://example.invalid/');
+  assert.equal(main.querySelector('a').target,'_blank');
+  assert.equal(main.querySelector('a').rel,'noopener noreferrer');
   assert.ok(main.textContent.includes('<script>bad()</script>'));
   dom.window.close();
 });
@@ -62,5 +65,26 @@ test('a materialized artifact replaces the exact source block without repeating 
   assert.equal(main.querySelectorAll('.presentation-artifact').length,1);
   assert.equal(main.textContent.split('README.md').length,2);
   assert.ok(main.textContent.includes('Before')&&main.textContent.includes('After'));
+  dom.window.close();
+});
+
+test('links are navigable only for explicit HTTP(S) URLs; source and code remain inert',()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  main.append(renderMarkdown(d,'https://github.com/backnotprop/pstack\n\n[Unsafe](javascript:alert%281%29) [Relative](/api/archive) [Local file](file:///etc/passwd) [Credentials](https://user:pass@example.invalid) [Attachment](sandbox:/mnt/data/file.png)\n\n<Link url="https://example.invalid/docs">Docs</Link><Link url="data:text/html,test">Blocked</Link><Cite ref="unknown"/>\n\n\x60https://example.invalid/code\x60\n\n\x60\x60\x60sh\n  echo hello\n\x60\x60\x60'));
+  assert.deepEqual([...main.querySelectorAll('a')].map(a=>a.href),['https://github.com/backnotprop/pstack','https://example.invalid/docs']);
+  assert.ok([...main.querySelectorAll('a')].every(a=>a.rel==='noopener noreferrer'&&a.target==='_blank'));
+  assert.equal(main.querySelector('code').textContent,'https://example.invalid/code');
+  assert.equal(main.querySelector('.code-panel pre code').textContent,'  echo hello\n');
+  assert.ok(main.querySelector('.code-panel button'));
+  assert.ok(main.textContent.includes('Source not archived'));
+  dom.window.close();
+});
+test('tables retain native table semantics; writing and code blocks have independent copy actions',()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  main.append(renderMarkdown(d,'| A | B |\n| --- | --- |\n| one | two |\n\n<WritingBlock>**Draft text**</WritingBlock><CodeBlock language="ts">const x = 1;</CodeBlock>'));
+  assert.ok(main.querySelector('.table-scroll table tbody td'));
+  assert.equal(main.querySelector('.writing-panel strong').textContent,'Draft text');
+  assert.equal(main.querySelector('.code-panel pre code').textContent,'const x = 1;');
+  assert.equal(main.querySelectorAll('.content-copy').length,2);
   dom.window.close();
 });

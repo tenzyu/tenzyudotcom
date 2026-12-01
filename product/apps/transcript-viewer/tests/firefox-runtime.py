@@ -28,7 +28,7 @@ def msg(role, *parts):
 
 def fixture(updated=False):
     rows = [
-        msg("user",part("markdown","Fixture prompt"),part("file",json.dumps(dict(id="file-test",name="sample.bin",mime="application/octet-stream",size=3)),"reference-only")),
+        msg("user",part("markdown","Fixture prompt https://github.com/backnotprop/pstack"),part("file",json.dumps(dict(id="file-test",name="sample.bin",mime="application/octet-stream",size=3)),"reference-only")),
         msg("assistant",part("tool-call",json.dumps(dict(tool="api_tool.call_tool",contentType="code",text=json.dumps(dict(path="/GitHub/link_fixture/fetch_file")),omitted=False)))),
         msg("tool",part("tool-result",json.dumps(dict(tool="api_tool.call_tool",contentType="code",text="Fixture result",omitted=False)))),
         msg("assistant",part("markdown","**Fixture answer**\n\n| Name | Value |\n| --- | --- |\n| Test | Pass |\n\n<card><text>README.md</text><text>RESUME.md</text><text>design-contract.md</text>{#each [] as v}<row><text>{v.f}</text></row>{/each}</card>"))
@@ -40,6 +40,8 @@ def fixture(updated=False):
         m["providerId"] = str(i)
         messages["m"+str(i)] = m
     activity=msg("assistant",part("commentary","Activity preview "+("long activity text "*30)+"FULL ACTIVITY END"));activity["providerId"]="90";messages["m90"]=activity
+    short=msg("user",part("markdown","N-"));short["providerId"]="91";messages["m91"]=short
+    long=msg("user",part("markdown","long "*400));long["providerId"]="92";messages["m92"]=long
     return dict(schemaVersion=1,id="updated" if updated else "first",source=dict(provider="chatgpt",conversationId=CID),title="Fixture thread",createdAt=TIME,updatedAt="2026-01-02T00:00:00.000Z" if updated else TIME,exportedAt="2026-01-02T00:00:00.000Z" if updated else TIME,capture=dict(method="observed-network",freshness="unverified",rawRecordCount=len(rows)),coverage=dict(activePath="observed-complete",revisions="not-loaded",assets="unavailable"),messages=messages,activePath=list(messages),revisions=[])
 
 def main():
@@ -78,6 +80,10 @@ def main():
             ingest(fixture())
             until(lambda:js("return document.querySelector('.markdown strong')?.textContent==='Fixture answer'"),"rendered answer")
             assert js("return !document.querySelector('.date-label')")
+            assert js("const a=document.querySelector('.message.user .markdown a');return a.href==='https://github.com/backnotprop/pstack' && a.target==='_blank' && a.rel==='noopener noreferrer'")
+            assert js("const all=[...document.querySelectorAll('.message.user .message-body')],short=all.find(e=>e.textContent==='N-'),long=all.find(e=>e.textContent.startsWith('long long')),timeline=document.querySelector('.timeline').getBoundingClientRect(),s=short.getBoundingClientRect(),l=long.getBoundingClientRect();return s.width<80 && l.width>300 && Math.abs(s.right-l.right)<2 && l.width<=timeline.width")
+            assert js("return document.querySelector('.table-scroll table td')?.textContent==='Test'")
+            assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
             assert js("return document.querySelector('.topbar').getBoundingClientRect().height + document.querySelector('.toolbar').getBoundingClientRect().height <= 80")
             assert js("return document.querySelector('.top-actions button[data-slot=button]') !== null")
             assert js("const e=document.querySelector('.activity-preview');return getComputedStyle(e).textOverflow==='ellipsis' && e.scrollWidth>e.clientWidth")
