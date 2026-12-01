@@ -7,7 +7,7 @@ import {domProbe,PROBE_REQUEST,PROBE_RESULT} from './diagnostic-probe.mjs';
 import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-prefetch.mjs';
 import {createMessageJump,discoverRevision} from './source-navigation.mjs';
 import {createLivePublisher,liveFrame} from './live-sync.mjs';
-import {createSurfaceReader} from './presentation-capture.mjs';
+import {createTailReader} from './rendered-tail.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
@@ -34,12 +34,12 @@ if(!GM_info.isIncognito){
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
   let liveStatus='Not connected',streamState=null,streamStatus='No observed stream';
-  const readSurface=createSurfaceReader(document);
+  const readTail=createTailReader(document);
   let presentationStatus='Not captured';
   const publishLive=createLivePublisher({read:(session,sequence)=>{
-    const current=archive.route();let surface=null;
-    if(current){try{surface=readSurface(current.id);presentationStatus=surface?'Captured'+(surface.truncated?' · bounded tail':'')+' · '+new TextEncoder().encode(JSON.stringify(surface)).byteLength+' bytes':'No rendered main content';}catch(e){presentationStatus='Capture rejected: '+String(e.message??e);}}
-    return liveFrame(session,sequence,archive.snapshot(),streamState,surface);
+    const current=archive.route();let tail=null;
+    if(current){try{tail=readTail(current.id);presentationStatus=tail?'Rendered text · '+tail.text.length+' characters':'No rendered main text';}catch(e){presentationStatus='Capture rejected: '+String(e.message??e);}}
+    return liveFrame(session,sequence,archive.snapshot(),streamState,tail);
   },request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
   setInterval(()=>{void publishLive();},750);
   let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
@@ -156,9 +156,9 @@ if(!GM_info.isIncognito){
     const pending=await outbox.count();
     pageProbe=null;document.dispatchEvent(new Event(PROBE_REQUEST));
     alert([
-      'Transcript Archive 0.5.0',
+      'Transcript Archive 0.5.1',
       'Live sync: '+liveStatus,
-      'Presentation: '+presentationStatus,
+      'Rendered text: '+presentationStatus,
       'Stream acquisition: '+streamStatus,
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,

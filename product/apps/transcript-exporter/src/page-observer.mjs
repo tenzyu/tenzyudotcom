@@ -37,7 +37,7 @@ export function observeFetch(page,emit,{observeStream,emitStream}={}){
       const method=String(init?.method??input?.method??'GET').toUpperCase();
       const match=matchRequest({url,method});
       if(!match){
-        if((observeStream||emitStream)&&method==='POST'&&new URL(url).origin===new URL(page.location.href).origin&&/^\/backend-(?:api|anon)\//.test(new URL(url).pathname)&&streamInFlight<1){
+        if((observeStream||emitStream)&&method==='POST'&&new URL(url).origin===new URL(page.location.href).origin&&new URL(url).pathname==='/backend-api/f/conversation'&&streamInFlight<4){
           const scope=conversationId(page.location.href);
           streamInFlight++;
           void result.then(async response=>{

@@ -110,21 +110,23 @@ def main():
             live(frame)
             until(lambda:js("return !!document.querySelector('.live-list .thread')"),"live conversation available")
             js("document.querySelector('.live-list .thread').click()")
-            until(lambda:js("return document.querySelector('.live-preview')?.textContent.includes('Streaming preview')"),"live preview received")
-            assert js("return !document.querySelector('.timeline')")
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('Streaming preview')"),"live preview received")
+            assert js("return !!document.querySelector('.timeline') && document.body.textContent.includes('Fixture answer')")
             frame["sequence"]=2
             frame["rows"][0]["text"]="Streaming preview updated"
             live(frame)
-            until(lambda:js("return document.querySelector('.live-preview')?.textContent.includes('Streaming preview updated')"),"live preview increment")
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('Streaming preview updated')"),"live preview increment")
             frame["sequence"]=3
-            frame["surface"]={"version":1,"truncated":False,"nodes":[["div",{},{"display":"grid","grid-template-columns":"1fr 1fr"},[["strong",{}, {},["README.md"]],["span",{}, {},["Resolved presentation"]],["svg",{"viewBox":"0 0 100 40"},{},[["rect",{"x":"20","width":"60","height":"30","fill":"red"},{},[]],["text",{"x":"30","y":"20"},{},["Graph"]]]]]]]}
+            frame["rows"][0]["text"]="New observed message"
+            frame["generating"]=False
             live(frame)
-            until(lambda:js("return document.querySelector('.live-surface')?.textContent.includes('Resolved presentation') && document.querySelector('.live-surface svg rect')?.getAttribute('x')==='20'"),"materialized presentation replay")
-            assert js("return !document.querySelector('.timeline')")
-            ingest(fixture(True))
-            js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Open archived conversation').click()")
-            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('New observed message')"),"archive update")
-            assert js("return !document.querySelector('.live-preview')")
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('New observed message')"),"pending in timeline")
+            updated=fixture(True)
+            updated["messages"]["m4"]["providerId"]=frame["rows"][0]["id"]
+            ingest(updated)
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('New observed message') && !document.querySelector('.timeline').textContent.includes('Live · not archived')"),"durable handoff")
+            assert js("return document.querySelector('.timeline').textContent.split('New observed message').length===2")
+            assert js("return !document.querySelector('.live-preview') && !document.querySelector('.live-surface')")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
             request("POST",session+"/url",{"url":url})
             until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"organization persisted")

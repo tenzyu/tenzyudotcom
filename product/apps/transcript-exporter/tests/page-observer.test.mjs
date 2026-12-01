@@ -35,3 +35,16 @@ test('stream diagnostics retain only route and schema keys, not message content 
   assert.equal(routeShape('https://chatgpt.com/backend-api/unknown-token'),' /backend-api/:segment'.trim());
   restore();
 });
+
+test('unrelated pending POST cannot occupy conversation stream observation',async()=>{
+  const conversation='https://chatgpt.com/backend-api/f/conversation';
+  const prepare='https://chatgpt.com/backend-api/f/conversation/prepare';
+  const response=new Response('data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  Object.defineProperty(response,'url',{value:conversation});
+  const blocked=new Promise(()=>{}),page={location:{href:'https://chatgpt.com/c/'+id},fetch:u=>u===prepare?blocked:Promise.resolve(response)};
+  let done;const observed=new Promise(r=>done=r);
+  const restore=observeFetch(page,()=>{}, {observeStream:r=>{if(r.shapes.includes('[DONE]'))done(r);}});
+  assert.equal(page.fetch(prepare,{method:'POST'}),blocked);
+  void page.fetch(conversation,{method:'POST'});
+  assert.equal((await observed).route,'/backend-api/f/conversation');restore();
+});

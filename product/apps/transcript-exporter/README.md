@@ -44,7 +44,7 @@ systemctl --user status transcript-receiver.service
 journalctl --user -u transcript-receiver.service -n 50 --no-pager
 ```
 
-Use **Transcript archive status** to inspect capture, pending snapshots, and delivery. If no ordinary conversation response has been observed, reopen the conversation after generation finishes. Select **Retry pending snapshots** after restoring the receiver. Do not remove the userscript while snapshots are pending.
+Use **Transcript archive status** to inspect capture, pending snapshots, and delivery. Rendered text is an ephemeral observation for timeline alignment; the userscript does not copy page CSS or replay page layout. If no ordinary conversation response has been observed, reopen the conversation after generation finishes. Select **Retry pending snapshots** after restoring the receiver. Do not remove the userscript while snapshots are pending.
 
 ## Attachment and revision acquisition
 

@@ -1,6 +1,5 @@
 import {openStore} from './archive-db.mjs';
 import {createHash} from 'node:crypto';
-import {validateSurface} from '../../transcript-core/src/presentation.mjs';
 export const LIVE_BYTES=256*1024,LIVE_TTL=90000,LIVE_SESSIONS=8;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validateLiveFrame(frame){
@@ -14,7 +13,7 @@ export function validateLiveFrame(frame){
   const source=frame.source??'rendered-preview';
   if(!['waiting','observed-network','rendered-preview','observed-stream'].includes(source)||source==='waiting'&&frame.rows.length||!['rendered-preview','observed-stream'].includes(source)&&frame.generating)throw Error('Invalid live source');
   const clean={conversationId:frame.conversationId,title:frame.title,generating:frame.generating,source,rows:frame.rows.map(({id,role,text})=>({id,role,text}))};
-  if(frame.surface!==undefined)clean.surface=validateSurface(frame.surface);
+  if(frame.renderedTail!==undefined){const tail=frame.renderedTail;if(!tail||typeof tail.text!=='string'||tail.text.length>24000||typeof tail.truncated!=='boolean')throw Error('Invalid rendered text tail');clean.renderedTail={text:tail.text,truncated:tail.truncated};}
   const payload=JSON.stringify(clean);if(Buffer.byteLength(payload)>LIVE_BYTES)throw Error('Live frame too large');
   return {session:frame.session,sequence:frame.sequence,conversationId:clean.conversationId,payload};
 }
@@ -39,7 +38,7 @@ export async function liveState(directory,now=Date.now()){
     const generation=db.prepare("SELECT value FROM settings WHERE key='archive-generation'").get().value;
     const rows=db.prepare('SELECT conversation_id,changed_at,payload FROM live_frames WHERE expires_at>? ORDER BY changed_at DESC,session').all(now);
     const seen=new Set(),frames=[];
-    for(const row of rows){if(seen.has(row.conversation_id))continue;seen.add(row.conversation_id);frames.push({...JSON.parse(row.payload),changedAt:row.changed_at});}
+    for(const row of rows){if(seen.has(row.conversation_id))continue;seen.add(row.conversation_id);const {surface:discarded,...payload}=JSON.parse(row.payload);frames.push({...payload,changedAt:row.changed_at});}
     const revision=createHash('sha256').update(JSON.stringify(frames)).digest('hex');
     return {generation,revision,frames};
   }finally{db.close();}
