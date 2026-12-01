@@ -9,7 +9,7 @@ import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {getOrganization,setOrganization} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
-import {createArchiveScanner,loadArchive} from '../../../packages/transcript-storage/src/index.mjs';
+import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
 let bundled;
 async function bundle(){
@@ -95,6 +95,7 @@ export async function startViewer(directory,port=0){
       if(url.pathname==='/')return send(200,'text/html; charset=utf-8',html);
       if(url.pathname==='/viewer.js')return send(200,'text/javascript; charset=utf-8',js);
       if(url.pathname==='/viewer.css')return send(200,'text/css; charset=utf-8',css);
+      if(url.pathname==='/api/storage')return send(200,'application/json',JSON.stringify(await archiveUsage(directory)));
       if(url.pathname==='/api/list'){
         const query=url.searchParams.get('q')??'';
         if(query.length>256)return send(400,'text/plain','Query too long');

@@ -4,7 +4,7 @@ import {join,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {parseSnapshot,semanticDigest,validateSnapshot} from '../../transcript-core/src/index.mjs';
 
-import {listObservations,getObservation,writeObservation} from './archive-db.mjs';
+import {listObservations,getObservation,writeObservation,openStore} from './archive-db.mjs';
 export {writeObservation};
 
 const MAX_BYTES=64*1024*1024;
@@ -164,4 +164,25 @@ export async function compactLegacyArchives(directory,backupDirectory){
     }catch{result.invalid++;}
   }
   return result;
+}
+
+export async function archiveUsage(directory){
+  const root=await realpath(directory),seen=new Set(),categories={database:{bytes:0,allocatedBytes:0,files:0},legacyJSON:{bytes:0,allocatedBytes:0,files:0},attachments:{bytes:0,allocatedBytes:0,files:0},other:{bytes:0,allocatedBytes:0,files:0}};
+  async function visit(path){
+    for(const entry of await readdir(path,{withFileTypes:true})){
+      const child=join(path,entry.name);
+      if(entry.isSymbolicLink())continue;
+      if(entry.isDirectory()){if(await realpath(child)===child)await visit(child);continue;}
+      if(!entry.isFile())continue;
+      let stat;try{stat=await lstat(child);}catch(e){if(e.code==='ENOENT')continue;throw e;}
+      if(!stat.isFile())continue;
+      const inode=stat.dev+':'+stat.ino;if(seen.has(inode))continue;seen.add(inode);
+      const rel=relative(root,child),category=rel.startsWith('.assets/')?'attachments':rel.startsWith('.transcripts.sqlite3')?'database':rel.endsWith('.json')?'legacyJSON':'other';
+      categories[category].bytes+=stat.size;categories[category].allocatedBytes+=stat.blocks*512;categories[category].files++;
+    }
+  }
+  await visit(root);
+  const db=await openStore(root);let observations=0,uniqueMessages=0;
+  if(db){try{observations=db.prepare('SELECT count(*) AS n FROM observations').get().n;uniqueMessages=db.prepare('SELECT count(*) AS n FROM messages').get().n;}finally{db.close();}}
+  return {categories,observations,uniqueMessages,totalBytes:Object.values(categories).reduce((n,c)=>n+c.bytes,0),allocatedBytes:Object.values(categories).reduce((n,c)=>n+c.allocatedBytes,0)};
 }

@@ -67,6 +67,19 @@ def main():
             request("POST",session+"/url",{"url":url})
             def js(script):return request("POST",session+"/execute/sync",{"script":script,"args":[]})
             until(lambda:js("return document.querySelector('.markdown strong')?.textContent==='Fixture answer'"),"rendered answer")
+            assert js("return document.querySelector('.file-actions a[aria-label=\"Open original conversation\"]').href") == "https://chatgpt.com/c/"+CID
+            js("document.querySelector('.organization summary').click()")
+            for selector,value in [(".organization input[placeholder='Project or collection']","Engineering"),(".organization input[placeholder='research, active, engineering']","viewer, archive")]:
+                element=request("POST",session+"/element",{"using":"css selector","value":selector})
+                eid=element["element-6066-11e4-a52e-4f735466cecf"]
+                request("POST",session+"/element/"+eid+"/value",{"text":value})
+            js("document.querySelector('.organization form button').click()")
+            until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"group assignment")
+            assert js("return document.querySelector('.thread-tags').textContent.includes('viewer')")
+            old=js("return document.querySelector('.sidebar').getBoundingClientRect().width")
+            js("document.querySelector('.sidebar-resizer').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))")
+            until(lambda:js("return document.querySelector('.sidebar').getBoundingClientRect().width")>old,"sidebar resize")
+            until(lambda:js("return document.querySelector('.sidebar-resizer').getAttribute('aria-valuenow')")==str(int(old)+16),"sidebar value")
             assert js("return document.querySelectorAll('.work-group').length") == 1
             assert js("return document.querySelectorAll('.tool-detail').length") == 0
             assert js("return document.querySelector('.work-toggle').textContent.includes('1 tool call')") 
@@ -90,7 +103,10 @@ def main():
             (tmp/"second.json").write_text(json.dumps(fixture(True)))
             until(lambda:js("return document.body.textContent.includes('New observed message')"),"live update")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
-            print(json.dumps({"firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
+            request("POST",session+"/url",{"url":url})
+            until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"organization persisted")
+            until(lambda:js("return document.querySelector('.sidebar').getBoundingClientRect().width")>old,"sidebar width persisted")
+            print(json.dumps({"organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
         finally:
             if session:
                 try:request("DELETE",session)
