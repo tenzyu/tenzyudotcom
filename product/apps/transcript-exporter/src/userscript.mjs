@@ -51,13 +51,13 @@ if(!GM_info.isIncognito){
   let evidenceAnchor=null,evidenceBusy=false,evidenceLast='',evidenceStatus='No durable user anchor';
   async function saveRenderedEvidence(){
     const anchor=evidenceAnchor;
-    if(evidenceBusy||!anchor||archive.route()!==anchor.route)return;
+    if(evidenceBusy||!anchor||archive.route()!==anchor.route||anchor.closed)return;
     const tail=readTail(anchor.route.id),text=tail&&evidenceAfterPrompt(tail.text,anchor.prompt);
     if(!text||text===evidenceLast)return;
     evidenceBusy=true;
     try{
       const token=await GM.getValue('receiver-token','');
-      if(!/^[a-f0-9]{64}$/.test(token)||evidenceAnchor!==anchor)return;
+      if(!/^[a-f0-9]{64}$/.test(token)||evidenceAnchor!==anchor||anchor.closed)return;
       const url='http://127.0.0.1:17383/v1/rendered-evidence';
       const result=await new Promise((resolve,reject)=>GM_xmlhttpRequest({
         method:'POST',url,anonymous:true,redirect:'error',timeout:15000,
@@ -70,6 +70,9 @@ if(!GM_info.isIncognito){
     }catch(e){evidenceStatus=String(e.message??e);}finally{evidenceBusy=false;}
   }
   setInterval(()=>{void saveRenderedEvidence();},3000);
+  // Editing a subsequent prompt terminates the previous rendered-evidence
+  // acquisition epoch even when the next stream is not observed.
+  document.addEventListener('beforeinput',event=>{if(event.isTrusted&&event.target?.closest?.('textarea,[contenteditable],[role="textbox"]')&&evidenceAnchor)evidenceAnchor.closed=true;},{capture:true});
   let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
   const jump=createMessageJump();
   const prefetch=createAttachmentPrefetcher({request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:text=>{attachmentStatus=text;}});
@@ -125,6 +128,8 @@ if(!GM_info.isIncognito){
     try{
       const frame=JSON.parse(event.detail),session=archive.route();
       if(!session||frame.conversationId!==session.id||!Array.isArray(frame.rows)||!Array.isArray(frame.completed))return;
+      const newUser=frame.rows.filter(r=>r.role==='user').at(-1);
+      if(newUser&&evidenceAnchor&&newUser.id!==evidenceAnchor.anchorId)evidenceAnchor.closed=true;
       streamState=frame;streamStats=frame.stats??null;
       streamStatus=frame.interrupted?'Transport interrupted; completed messages retained':frame.ended?'Stream ended':frame.rows.length?'Receiving visible stream messages':'Waiting for visible messages';
       void publishLive();
@@ -139,7 +144,7 @@ if(!GM_info.isIncognito){
         void outbox.enqueue(snapshot).then(async digest=>{
           queued++;streamStatus='Completed visible messages queued';
           const user=activePath.filter(k=>messages[k].role==='user').at(-1),prompt=user&&plainPrompt(messages[user]);
-          if(prompt&&archive.route()===session&&evidenceAnchor?.anchorId!==messages[user].providerId){
+          if(prompt&&archive.route()===session&&streamState?.rows.some(r=>r.role==='user'&&r.id===messages[user].providerId)&&evidenceAnchor?.anchorId!==messages[user].providerId){
             evidenceAnchor={route:session,digest,messageId:user,prompt,anchorId:messages[user].providerId};evidenceLast='';
           }
           await flush();

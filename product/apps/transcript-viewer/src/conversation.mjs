@@ -50,6 +50,13 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
         else if(streamOwned.has(providerId))active[pos]=id;
       }return;
     }
+    // A delayed complete GET may be an exact prefix of already committed
+    // stream messages. Do not erase that newer suffix merely because GET is complete.
+    const previousIds=active.map(id=>byId.get(id)),nextIds=next.map(id=>byId.get(id));
+    const suffix=active.slice(next.length);
+    if(snapshot.coverage.activePath==='observed-complete'&&suffix.length&&nextIds.every((id,i)=>id===previousIds[i])&&suffix.every(id=>streamOwned.has(byId.get(id)))){
+      for(const id of next)streamOwned.delete(byId.get(id));active=[...next,...suffix];return;
+    }
     for(const id of next)streamOwned.delete(byId.get(id));
     if(!active.length||snapshot.coverage.activePath==='observed-complete'){active=next;return;}
     const a=active.map(id=>byId.get(id)),b=next.map(id=>byId.get(id));

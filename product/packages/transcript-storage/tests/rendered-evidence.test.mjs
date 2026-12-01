@@ -18,7 +18,7 @@ test('rendered evidence is durable, bounded by a real user anchor, and never dup
   assert.equal((await put('test5\n\nresponse')).reason,'non-extension');
   assert.equal((await put('test5\n\ntest5\n\nwrong')).reason,'not-aligned');
   const rows=await listRenderedEvidence(dir,'c');assert.equal(rows.length,1);assert.equal(rows[0].text,'response extended');
-  assert.equal(evidenceAfterPrompt('test5\nresponse\nChatGPT は間違えることがあります。重要な情報は確認してください。','test5'),'response');
+  assert.equal(evidenceAfterPrompt('test5\ntest5 正常受信。\nChatGPT は間違えることがあります。重要な情報は確認してください。','test5'),'test5 正常受信。');
   const entries=[{id:'e0',message:user}];assert.equal(evidenceForTimeline(entries,rows).size,1);
   assert.equal(evidenceForTimeline([...entries,{id:'e1',message:m('assistant','response extended','a5')}],rows).size,0);
 });

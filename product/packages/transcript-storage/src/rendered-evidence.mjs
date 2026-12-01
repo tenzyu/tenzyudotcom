@@ -16,8 +16,8 @@ export async function putRenderedEvidence(directory,{digest,messageId,rendered},
       const old=db.prepare('SELECT text FROM rendered_evidence WHERE key=?').get(key);
       if(old?.text===text){db.exec('COMMIT');return {saved:true,changed:false};}
       // A shorter transient render (virtualization/navigation) cannot destroy
-      // previously observed bytes. Conflicting content is retained as separate
-      // evidence rather than silently replacing an observation.
+      // previously observed bytes. Conflicting non-extension is rejected rather
+      // than silently replacing an observation.
       if(old&&!text.startsWith(old.text)){
         db.exec('COMMIT');return {saved:false,reason:'non-extension'};
       }

@@ -135,6 +135,7 @@ def main():
                     const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?
                       '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
                     window.GM_xmlhttpRequest=async opts=>{
+                      if(opts.url.endsWith('/v1/rendered-evidence')){document.documentElement.dataset.evidence=opts.data;opts.onload({status:200,responseText:JSON.stringify({ok:true,saved:true})});return;}
                       if(opts.url.includes('/v1/presentation?')){opts.onload({status:200,responseText:JSON.stringify({ok:true,archived:opts.method==='POST'})});return;}
                       if(opts.url.endsWith('/v1/live')){document.documentElement.dataset.liveFrame=opts.data;opts.onload({status:200,responseText:'{"ok":true}'});return;}
                       const snapshot=JSON.parse(opts.data),{id,exportedAt,...payload}=snapshot;
@@ -174,6 +175,8 @@ def main():
                         return json.loads(js("return document.documentElement.dataset.liveFrame || '{}'"))
                     until(lambda:current_live().get("source")=="observed-stream" and current_live().get("generating") and any(r["text"]=="受信" for r in current_live().get("rows",[])),"intermediate stream frame")
                     until(lambda:any(s["capture"]["method"]=="observed-stream" and any(p["text"]=="受信成功" for m in s["messages"].values() for p in m["parts"]) for s in archived()),"completed stream persisted")
+                    js("document.querySelector('main').insertAdjacentHTML('afterbegin','<div>test</div><div>test 正常受信。</div>')")
+                    until(lambda:js("return !!document.documentElement.dataset.evidence"),"durable rendered evidence without reload")
                     print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass","stream":"pass","anonymousSurface":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1500:]);raise

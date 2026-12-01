@@ -59,3 +59,10 @@ test('later completed stream version updates a stream-owned message without dupl
   assert.deepEqual(result.active.map(id=>result.entities.find(e=>e.id===id).message.parts[0].text),['old','completed']);
   assert.equal(result.paths.length,3);
 });
+
+test('a delayed GET prefix cannot erase a committed stream suffix',()=>{
+  const a=observed('a',['1'],['old'],'2026-01-01','observed-complete');
+  const b=observed('b',['2'],['new'],'2026-01-02');b.snapshot.capture.method='observed-stream';
+  const stale=observed('c',['1'],['old'],'2026-01-03','observed-complete');
+  const m=merge([a,b,stale]);assert.deepEqual(m.active.map(id=>m.entities.find(e=>e.id===id).message.providerId),['1','2']);
+});

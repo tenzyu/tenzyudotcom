@@ -2,7 +2,7 @@
 export const EVIDENCE_MAX_TEXT=24000,EVIDENCE_MAX_BYTES=128*1024;
 export const normalizeEvidence=s=>String(s??'').replace(/\s+/gu,' ').trim();
 export function plainPrompt(message){
-  if(message?.role!=='user'||message.parts.length!==1||message.parts[0].kind!=='markdown'||message.parts[0].availability!=='inline')return null;
+  if(message?.role!=='user'||!Array.isArray(message.parts)||message.parts.length!==1||message.parts[0].kind!=='markdown'||message.parts[0].availability!=='inline')return null;
   const text=message.parts[0].text;
   if(!text||text.length>8000||/[<>{}\x60*_\[\]#|]/.test(text))return null;
   return normalizeEvidence(text);
@@ -11,13 +11,20 @@ export function plainPrompt(message){
 // assistant ID or claimed complete. The excerpt is bounded and stays inspectable.
 export function evidenceAfterPrompt(rendered,prompt){
   if(typeof rendered!=='string'||rendered.length>EVIDENCE_MAX_TEXT||!prompt)return null;
-  const tokens=[...rendered.matchAll(/\S+/gu)],ends=[];let text='';
-  for(const token of tokens){if(text)text+=' ';text+=token[0];ends.push([text.length,token.index+token[0].length]);}
-  const start=text.indexOf(prompt);
-  if(start<0||text.indexOf(prompt,start+1)>=0||start>0&&text[start-1]!==' '||start+prompt.length<text.length&&text[start+prompt.length]!==' ')return null;
-  const end=ends.find(([offset])=>offset===start+prompt.length)?.[1];if(end===undefined)return null;
+  const lines=rendered.split('\n'),matches=[];
+  for(let i=0;i<lines.length;i++){
+    if(!lines[i].trim())continue;
+    let text='';
+    for(let j=i;j<lines.length&&j<i+128;j++){
+      const line=normalizeEvidence(lines[j]);if(!line)continue;
+      text+=(text?' ':'')+line;
+      if(text===prompt){matches.push(j);break;}
+      if(text.length>=prompt.length||!prompt.startsWith(text+' '))break;
+    }
+  }
+  if(matches.length!==1)return null;
   // The disclaimer is excluded only when it is a standalone trailing UI line.
-  const raw=rendered.slice(end).trim().replace(/(?:^|\n)\s*(?:ChatGPT は間違えることがあります。重要な情報は確認してください。|ChatGPT can make mistakes\. Check important info\.)\s*$/u,'').trim();
+  const raw=lines.slice(matches[0]+1).join('\n').trim().replace(/(?:^|\n)\s*(?:ChatGPT は間違えることがあります。重要な情報は確認してください。|ChatGPT can make mistakes\. Check important info\.)\s*$/u,'').trim();
   return raw||null;
 }
 export function evidenceForTimeline(entries,evidence){

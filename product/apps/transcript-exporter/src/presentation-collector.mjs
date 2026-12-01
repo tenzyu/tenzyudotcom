@@ -75,13 +75,24 @@ export function indexAnchors(root,anchors){
 export function matchArtifact(root,anchors,index=indexAnchors(root,anchors)){
   if(!index)return null;
   const hits=anchors.map(a=>index.get(a)??[]);
-  if(hits.some(h=>h.length!==1))return null;
-  const elements=hits.map(h=>h[0]);let common=elements[0];
-  while(common&&elements.some(el=>!common.contains(el)))common=common.parentElement;
-  if(common?.closest('svg'))common=common.closest('svg');
-  if(!common||common===root||!root.contains(common)||common.querySelector('textarea,[contenteditable],iframe,form,[role="textbox"]'))return null;
-  const length=normalizeAnchor(common.textContent??'').length;
-  if(length>32000||common.querySelectorAll('*').length>2000)return null;
+  if(hits.some(h=>!h.length||h.length>=8))return null;
+  // Search for the unique smallest region containing the entire ordered anchor
+  // set. Individual labels may recur elsewhere in the conversation.
+  const possible=new Set();
+  for(const leaf of hits[0]){
+    for(let p=leaf;p&&p!==root;p=p.parentElement){
+      if(hits.every(h=>h.some(e=>p.contains(e)))){possible.add(p);break;}
+    }
+  }
+  const minimal=[...possible].filter(p=>![...possible].some(q=>q!==p&&p.contains(q)));
+  if(minimal.length!==1)return null;
+  let common=minimal[0];if(common.closest('svg'))common=common.closest('svg');
+  if(common===root||!root.contains(common)||common.querySelector('textarea,[contenteditable],iframe,form,[role="textbox"]'))return null;
+  const length=normalizeAnchor(common.textContent??'').length,anchorLength=anchors.reduce((n,a)=>n+a.length,0);
+  if(length>32000||length>Math.max(1200,anchorLength*12)||common.querySelectorAll('*').length>2000)return null;
+  const ordered=hits.map(h=>h.filter(e=>common.contains(e)));
+  if(ordered.some(h=>h.length!==1))return null;
+  for(let i=1;i<ordered.length;i++)if(!(ordered[i-1][0].compareDocumentPosition(ordered[i][0])&4))return null;
   return common;
 }
 function candidates(snapshot){
