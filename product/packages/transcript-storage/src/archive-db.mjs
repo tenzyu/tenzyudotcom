@@ -95,6 +95,21 @@ export function databaseBudget(){
   if(!Number.isSafeInteger(value)||value<16*1024**2)throw Error('Invalid TRANSCRIPT_DATABASE_MAX_BYTES');
   return value;
 }
+const schemaVersion=3,initializationDeadlineMs=10*60*1000;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const busy=error=>Number.isInteger(error?.errcode)&&[5,6].includes(error.errcode&255);
+async function retryBusy(operation,deadline){
+  let delay=100;
+  for(;;){
+    try{return operation();}
+    catch(error){
+      if(!busy(error))throw error;
+      if(performance.now()>=deadline)throw new Error('Archive database remained locked for 10 minutes; stop other archive processes and retry',{cause:error});
+      await sleep(Math.min(delay,Math.max(0,deadline-performance.now())));
+      delay=Math.min(1000,delay*2);
+    }
+  }
+}
 export async function openStore(directory,{create=false}={}){
   if(create)await mkdir(directory,{recursive:true,mode:0o700});
   const root=await realpath(directory),path=join(root,'.transcripts.sqlite3');
@@ -103,18 +118,38 @@ export async function openStore(directory,{create=false}={}){
   catch(e){if(!create&&e.code==='ENOENT')return null;throw e;}
   const db=new DatabaseSync(path,{readOnly:!create});
   try{
-    db.exec('PRAGMA busy_timeout=5000;');
+    db.exec('PRAGMA busy_timeout=1000;');
+    const deadline=performance.now()+initializationDeadlineMs;
+    const version=()=>db.prepare('PRAGMA user_version').get().user_version;
     if(create){
-      db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
-      const version=db.prepare('PRAGMA user_version').get().user_version;
-      if(version!==3){
-        db.exec('BEGIN IMMEDIATE');
-        try{const current=db.prepare('PRAGMA user_version').get().user_version;if(current!==3)migrate(db,current);db.exec('COMMIT');}
-        catch(e){db.exec('ROLLBACK');throw e;}
+      // Do not reissue a journal-mode transition for each normal connection.
+      await retryBusy(()=>{
+        if(db.prepare('PRAGMA journal_mode').get().journal_mode!=='wal'){
+          if(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode!=='wal')throw Error('Archive requires WAL mode');
+        }
+        db.exec('PRAGMA synchronous=FULL;');
+      },deadline);
+      if(await retryBusy(version,deadline)!==schemaVersion){
+        // A different process may be rebuilding the FTS index. Wait without
+        // holding a read transaction; recheck the schema under the writer lock.
+        await retryBusy(()=>{
+          if(version()!==schemaVersion){
+            db.exec('BEGIN IMMEDIATE');
+            try{
+              const current=version();
+              if(current!==schemaVersion)migrate(db,current);
+              db.exec('COMMIT');
+            }catch(error){
+              if(db.isTransaction)db.exec('ROLLBACK');
+              throw error;
+            }
+          }
+        },deadline);
       }
       const pages=Math.floor(databaseBudget()/db.prepare('PRAGMA page_size').get().page_size);
-      db.exec('PRAGMA max_page_count='+pages);
-    }else if(db.prepare('PRAGMA user_version').get().user_version!==3)throw Error('Archive requires schema migration');
+      await retryBusy(()=>db.exec('PRAGMA max_page_count='+pages),deadline);
+    }else if(await retryBusy(version,deadline)!==schemaVersion)throw Error('Archive requires schema migration');
+    db.exec('PRAGMA busy_timeout=5000;');
     return db;
   }catch(e){db.close();throw e;}
 }

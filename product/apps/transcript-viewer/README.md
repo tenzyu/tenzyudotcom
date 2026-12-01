@@ -13,6 +13,10 @@ node product/apps/transcript-viewer/src/cli.mjs ~/Transcripts
 
 Open the loopback URL printed by the command. Use the same archive directory as the [exporter](../transcript-exporter/README.md).
 
+## Resolve a database lock
+
+The first start after a schema change may wait for another archive process to complete migration. If startup reports a database lock, stop the receiver and other viewers, then start one viewer. After it starts, restart the receiver. Do not delete the database, WAL, or shared-memory files.
+
 ## Live sync
 
 Keep the userscript and receiver running. Select a live conversation in the sidebar to see the current browser display while a response is generated. Live previews expire 90 seconds after the source stops sending updates. The preview uses a bounded temporary database record and is not included in original JSON downloads. Only observed conversation responses enter the archive or JSON exports.

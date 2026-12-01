@@ -1,3 +1,5 @@
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile,readdir,readFile,mkdir} from 'node:fs/promises';
@@ -68,4 +70,26 @@ test('shared chunks do not duplicate unchanged observation prefixes',async t=>{
   await writeObservation(root,s);
   const changed=structuredClone(s);changed.messages.m259.parts[0].text='new';await writeObservation(root,changed);
   const db=await openStore(root);try{assert.equal(db.prepare('SELECT count(*) AS n FROM chunks').get().n,7);}finally{db.close();}
+});
+
+test('concurrent schema upgrade waits beyond the old five second busy timeout and preserves observations',{timeout:30000},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'archive-migration-lock-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const initial=await writeObservation(root,snapshot());
+  const db=await openStore(root,{create:true});
+  try{db.exec('DROP TABLE live_frames; PRAGMA user_version=2;');}finally{db.close();}
+  const locker=spawn(process.execPath,['--input-type=module','-e',
+    "import {DatabaseSync} from 'node:sqlite';const db=new DatabaseSync(process.argv[1]);db.exec('BEGIN IMMEDIATE');console.log('locked');setTimeout(()=>{db.exec('COMMIT');db.close();},6200);",join(root,'.transcripts.sqlite3')],{stdio:['ignore','pipe','pipe']});
+  const exited=once(locker,'exit');
+  t.after(()=>{if(locker.exitCode===null)locker.kill();});
+  const [ready]=await once(locker.stdout,'data');assert.match(ready.toString(),/locked/);
+  // Independent connections see v2 until the lock is released.
+  const start=performance.now();
+  const [a,b]=await Promise.all([openStore(root,{create:true}),openStore(root,{create:true})]);
+  try{
+    assert.ok(performance.now()-start>5000);
+    for(const connection of [a,b])assert.equal(connection.prepare('PRAGMA user_version').get().user_version,3);
+  }finally{a.close();b.close();}
+  assert.equal((await exited)[0],0);
+  assert.deepEqual((await getObservation(root,initial.digest)).snapshot,snapshot());
+  const check=await openStore(root);try{assert.equal(check.prepare('PRAGMA integrity_check').get().integrity_check,'ok');}finally{check.close();}
 });
