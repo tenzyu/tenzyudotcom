@@ -23,3 +23,18 @@ test('loopback receiver authorizes, durably stores versions, and deduplicates co
   assert.equal((await scanArchive(dir)).groups[0].snapshots.length,2);
   const index=await scanArchive(dir,'updated');assert.equal(index.groups.length,1);assert.equal(index.groups[0].snapshots.length,1);
 });
+
+test('authorized small attachment prefetch is bound to a persisted observation',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-prefetch-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const token='a'.repeat(64),server=await startReceiver({directory:dir,token,port:0});t.after(()=>new Promise(r=>server.close(r)));
+  const base='http://127.0.0.1:'+server.address().port,auth={Authorization:'Bearer '+token};
+  const s=structuredClone(snapshot);s.messages.m0.parts.push({kind:'file',text:JSON.stringify({id:'file-test',name:'tiny.txt',mime:'text/plain',size:3}),language:null,availability:'reference-only'});
+  const receipt=await (await fetch(base+'/v1/snapshots',{method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify(s)})).json();
+  const url=base+'/v1/attachments?id='+receipt.digest+'&message=m0&part=1';
+  assert.equal((await fetch(url)).status,403);
+  assert.equal((await (await fetch(url,{headers:auth})).json()).archived,false);
+  assert.equal((await fetch(url,{method:'POST',headers:{...auth,'Content-Type':'application/octet-stream'},body:Buffer.from('xx')})).status,400);
+  assert.equal((await (await fetch(url,{method:'POST',headers:{...auth,'Content-Type':'application/octet-stream'},body:Buffer.from('abc')})).json()).archived,true);
+  assert.equal((await (await fetch(url,{headers:auth})).json()).archived,true);
+  assert.equal((await fetch(url.replace('part=1','part=2'),{headers:auth})).status,404);
+});

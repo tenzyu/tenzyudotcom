@@ -32,7 +32,7 @@ function indexMessage(db,id,m){
   const texts=normalized(m);
   db.prepare('INSERT INTO search_long(rowid,body) VALUES (?,?)').run(id,texts.join('\u0001'));
   db.prepare('INSERT INTO search_short(rowid,body) VALUES (?,?)').run(id,shortTokens(texts));
-  db.prepare('UPDATE messages SET preview=? WHERE id=?').run(pack(JSON.stringify(previewMessage(m))),id);
+  if(m.parts.some(p=>p.kind==='tool-call'||p.kind==='tool-result'))db.prepare('UPDATE messages SET preview=? WHERE id=?').run(pack(JSON.stringify(previewMessage(m))),id);
 }
 function writeChunks(db,kind,values){
   const ids=[],find=db.prepare('SELECT id FROM chunks WHERE hash=?'),insert=db.prepare('INSERT INTO chunks(hash,payload) VALUES (?,?)'),member=db.prepare('INSERT OR IGNORE INTO chunk_members(chunk_id,message_id) VALUES (?,?)');
@@ -82,7 +82,8 @@ function migrate(db,version){
     let cursor='';
     for(;;){const row=next.get(cursor);if(!row)break;cursor=row.digest;const encoded=encodeObservation(db,row.digest,decode(row.header),decode(row.refs));db.prepare('UPDATE observations SET header=?,refs=? WHERE digest=?').run(encoded.header,encoded.refs,row.digest);}
   }
-  db.exec('PRAGMA user_version=2;');
+  db.exec("CREATE INDEX observation_source ON observations(json_extract(summary,'$.source.provider'),json_extract(summary,'$.source.conversationId')); CREATE TABLE prefetch_receipts(day TEXT NOT NULL,ref TEXT NOT NULL,size INTEGER NOT NULL,PRIMARY KEY(day,ref)) WITHOUT ROWID; INSERT INTO settings(key,value) VALUES ('archive-generation','1'); PRAGMA user_version=2;");
+
 }
 export function databaseBudget(){
   const value=Number(process.env.TRANSCRIPT_DATABASE_MAX_BYTES??defaultBudget);
@@ -133,6 +134,7 @@ export async function writeObservation(directory,snapshot,{originalBytes=null}={
       });
       const {header,refs:encoded}=encodeObservation(db,digest,{...snapshot,messages:null},refs);
       db.prepare('INSERT INTO observations VALUES (?,?,?,?,?)').run(digest,JSON.stringify(summaryOf(snapshot,digest)),header,encoded,originalBytes&&!raw.equals(originalBytes)?pack(originalBytes):null);
+      db.prepare("UPDATE settings SET value=CAST(value AS INTEGER)+1 WHERE key='archive-generation'").run();
       db.exec('COMMIT');return {digest,created:true};
     }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
   }finally{db.close();}
@@ -149,7 +151,7 @@ export async function getObservation(directory,digest,{preview=false}={}){
     const row=db.prepare(preview?'SELECT header,refs FROM observations WHERE digest=?':'SELECT header,refs,original FROM observations WHERE digest=?').get(digest);if(!row)return null;
     const {header:snapshot,refs}=decodeObservation(db,row);
     if(preview){
-      const get=db.prepare('SELECT hash,preview FROM messages WHERE id=?'),keys={};
+      const get=db.prepare('SELECT hash,coalesce(preview,payload) AS preview FROM messages WHERE id=?'),keys={};
       snapshot.messages=Object.fromEntries(refs.map(([id,key])=>{const m=get.get(key);if(!m)throw Error('Missing archive preview');keys[id]=m.hash;return [id,decode(m.preview)];}));
       return {snapshot,keys};
     }
@@ -179,7 +181,7 @@ export async function searchMessageKeys(directory,query){
   const db=await openStore(directory);if(!db)return [];
   try{const get=db.prepare('SELECT hash FROM messages WHERE id=?');return searchIds(db,query).map(id=>get.get(id).hash);}finally{db.close();}
 }
-export async function listObservations(directory,query=''){
+export async function listObservations(directory,query='',source=null){
   const db=await openStore(directory);if(!db)return [];
   try{
     const needle=query.toLowerCase(),matches=new Set();
@@ -187,7 +189,8 @@ export async function listObservations(directory,query=''){
       const ids=searchIds(db,needle),get=db.prepare('SELECT DISTINCT o.digest FROM chunk_members m JOIN observation_chunks o ON o.chunk_id=m.chunk_id WHERE m.message_id=?');
       for(const id of ids)for(const row of get.iterate(id))matches.add(row.digest);
     }
-    return db.prepare('SELECT digest,summary FROM observations').all().map(row=>{
+    const rows=source?db.prepare("SELECT digest,summary FROM observations WHERE json_extract(summary,'$.source.provider')=? AND json_extract(summary,'$.source.conversationId')=?").all(source.provider,source.conversationId):db.prepare('SELECT digest,summary FROM observations').all();
+    return rows.map(row=>{
       const summary=JSON.parse(row.summary);
       const match=!needle||matches.has(row.digest)||[summary.title,summary.source.conversationId].some(s=>s.toLowerCase().includes(needle));
       return {...summary,match};
@@ -207,4 +210,25 @@ export async function setOrganization(directory,value){
     const db=await openStore(directory,{create:true});try{db.prepare("INSERT INTO settings VALUES ('sidebar-width',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(value.width));}finally{db.close();}
   }else throw Error('Invalid organization update');
   return getOrganization(directory);
+}
+
+export async function archiveGeneration(directory){
+  const db=await openStore(directory);if(!db)return '0';
+  try{return db.prepare("SELECT value FROM settings WHERE key='archive-generation'").get().value;}finally{db.close();}
+}
+export const PREFETCH_MAX_BYTES=256*1024,PREFETCH_DAILY_BYTES=16*1024*1024;
+export async function reservePrefetch(directory,reference){
+  if(!Number.isSafeInteger(reference.size)||reference.size<0||reference.size>PREFETCH_MAX_BYTES)throw Error('Attachment exceeds prefetch limit');
+  const db=await openStore(directory,{create:true}),day=new Date().toISOString().slice(0,10);
+  try{
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      db.prepare('DELETE FROM prefetch_receipts WHERE day<?').run(day);
+      const previous=db.prepare('SELECT size FROM prefetch_receipts WHERE day=? AND ref=?').get(day,reference.key);
+      const used=db.prepare('SELECT coalesce(sum(size),0) AS bytes FROM prefetch_receipts WHERE day=?').get(day).bytes;
+      if(!previous&&used+reference.size>PREFETCH_DAILY_BYTES)throw Error('Daily attachment prefetch budget exceeded');
+      if(!previous)db.prepare('INSERT INTO prefetch_receipts VALUES (?,?,?)').run(day,reference.key,reference.size);
+      db.exec('COMMIT');
+    }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
+  }finally{db.close();}
 }

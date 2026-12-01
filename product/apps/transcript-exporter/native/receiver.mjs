@@ -2,6 +2,8 @@ import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
 import {writeObservation,initializeArchive} from '../../../packages/transcript-storage/src/index.mjs';
 import {parseSnapshot} from '../../../packages/transcript-core/src/index.mjs';
+import {getObservation,reservePrefetch,PREFETCH_MAX_BYTES} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {attachmentReference,attachBytes,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
 
 const MAX=32*1024*1024;
 export async function startReceiver({directory,token,port=17383}){
@@ -17,6 +19,28 @@ export async function startReceiver({directory,token,port=17383}){
     const actual=Buffer.from(req.headers.authorization??'');
     if(req.headers.host!==host||actual.length!==expected.length||!timingSafeEqual(actual,expected)){
       return send(403,{ok:false,error:'Forbidden'});
+    }
+    const url=new URL(req.url,'http://'+host);
+    if(url.origin!=='http://'+host)return send(403,{ok:false,error:'Forbidden'});
+    if(url.pathname==='/v1/attachments'&&['GET','POST'].includes(req.method)){
+      const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
+      if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d+$/.test(part))return send(404,{ok:false,error:'Attachment reference not found'});
+      try{
+        // The observation is authoritative. A client may not invent an attachment reference.
+        const archive=await getObservation(directory,digest,{preview:true});
+        const reference=archive?.snapshot.source.provider==='chatgpt'&&attachmentReference(archive.snapshot,message,Number(part));
+        if(!reference||reference.size===null||reference.size>PREFETCH_MAX_BYTES)return send(404,{ok:false,error:'Attachment is not eligible for prefetch'});
+        if(await loadAttachment(directory,reference))return send(200,{ok:true,archived:true});
+        if(req.method==='GET')return send(200,{ok:true,archived:false});
+        const declared=Number(req.headers['content-length']);
+        if(req.headers['content-type']!=='application/octet-stream'||declared!==reference.size||declared>PREFETCH_MAX_BYTES)return send(400,{ok:false,error:'Invalid attachment length'});
+        let size=0;const chunks=[];
+        for await(const chunk of req){size+=chunk.length;if(size>declared){req.destroy();return;}chunks.push(chunk);}
+        if(size!==declared)return send(400,{ok:false,error:'Incomplete attachment'});
+        await reservePrefetch(directory,reference);
+        await attachBytes(directory,reference,Buffer.concat(chunks,size));
+        return send(200,{ok:true,archived:true});
+      }catch(e){if(!res.destroyed)return send(409,{ok:false,error:'Attachment prefetch rejected'});return;}
     }
     if(req.method!=='POST'||req.url!=='/v1/snapshots')return send(405,{ok:false,error:'Method not allowed'});
     if(req.headers['content-type']?.split(';')[0]!=='application/json')return send(415,{ok:false,error:'Unsupported content type'});

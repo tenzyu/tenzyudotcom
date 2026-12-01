@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes} from '../../../packages/transcript-storage/src/attachments.mjs';
-import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
@@ -100,8 +100,10 @@ export async function startViewer(directory,port=0){
       if(url.pathname==='/api/list'){
         const query=url.searchParams.get('q')??'';
         if(query.length>256)return send(400,'text/plain','Query too long');
+        const generation=await archiveGeneration(directory);
+        if(!query&&url.searchParams.get('since')===generation)return send(200,'application/json',JSON.stringify({generation,unchanged:true}));
         const index=await reconcile(query);
-        return send(200,'application/json',JSON.stringify({groups:index.groups,invalidFiles:index.invalidFiles}));
+        return send(200,'application/json',JSON.stringify({generation,groups:index.groups,invalidFiles:index.invalidFiles}));
       }
       if(url.pathname==='/api/message'){
         const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'';
@@ -160,8 +162,9 @@ export async function startViewer(directory,port=0){
       }
       if(url.pathname==='/api/conversation'){
         const provider=url.searchParams.get('provider'),id=url.searchParams.get('id');
-        const index=await reconcile();
-        const group=index.groups.find(g=>g.source.provider===provider&&g.source.conversationId===id);
+        if(!provider||!id)return send(404,'text/plain','Not found');
+        const index=await scanner('',{provider,conversationId:id});
+        const group=index.groups[0];
         if(!group)return send(404,'text/plain','Not found');
         try{return send(200,'application/json',await project(index,group));}
         catch(error){

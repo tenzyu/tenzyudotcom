@@ -49,9 +49,9 @@ const orderTime=s=>s.updatedAt??s.createdAt??s.exportedAt;
 const fingerprint=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
 
 export function createArchiveScanner(directory){
-  return async function scan(query=''){
+  return async function scan(query='',source=null){
     const root=await realpath(directory);
-    const observations=await listObservations(root,query),byDigest=new Map(observations.map(entry=>[entry.digest,entry]));
+    const observations=await listObservations(root,query,source),byDigest=new Map(observations.map(entry=>[entry.digest,entry]));
     const groups=new Map(),sorted=observations.sort((a,b)=>Date.parse(orderTime(b))-Date.parse(orderTime(a))||a.digest.localeCompare(b.digest));
     for(const entry of sorted){
       if(!entry.match)continue;

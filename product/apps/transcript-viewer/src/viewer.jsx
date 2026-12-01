@@ -12,7 +12,8 @@ const convURL=g=>'/api/conversation?'+new URLSearchParams({provider:g.source.pro
 const post=(url,value)=>json(url,{method:'POST',headers:{'Content-Type':'application/json','X-Transcript-Operation':'1'},body:JSON.stringify(value)});
 const messageURL=entry=>{const o=entry.observations.at(-1);return '/api/message?'+new URLSearchParams({id:o.digest,message:o.messageId});};
 const archiveURL=d=>'/api/archive?id='+encodeURIComponent(d);
-const originalURL=source=>source?.provider==='chatgpt'&&/^[0-9a-f-]{36}$/i.test(source.conversationId)?'https://chatgpt.com/c/'+source.conversationId:null;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const originalURL=(source,messageId)=>source?.provider==='chatgpt'&&uuid.test(source.conversationId)?'https://chatgpt.com/c/'+source.conversationId+(uuid.test(messageId??'')?'#transcript-message='+messageId:''):null;
 const pathKey=p=>JSON.stringify([p.digest,p.label]);
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 function IconButton({icon:Icon,label,children,...props}){return <button type="button" className="action" title={label} aria-label={label} {...props}><Icon size={15}/>{children}</button>}
@@ -40,7 +41,7 @@ function Attachment({part,entry,index,source,inspect}){
   }catch(e){setStatus(e.message)}finally{setBusy(false)}}
   return <div className="attachment"><div className="file-icon"><FileText size={21}/></div><div className="file-info"><strong>{data.name||'Attachment'}</strong><small>{[data.mime,data.size==null?null:new Intl.NumberFormat(undefined,{style:'unit',unit:'byte',notation:'compact'}).format(data.size),'On demand'].filter(Boolean).join(' · ')}</small></div><div className="file-actions">
   {canAttach&&<><a className="action" href={url+'&view=1'} target="_blank" rel="noreferrer" title="Open archived file without saving a copy">Open local</a><IconButton icon={Download} label="Download archived file" disabled={busy} onClick={retrieve}/><button className="action" disabled={busy} onClick={findDownload}>Find download</button><IconButton icon={Upload} label="Attach local file" disabled={busy} onClick={()=>file.current.click()}/><input ref={file} type="file" hidden onChange={attach}/></>}
-  {originalURL(source)&&<a className="action" href={originalURL(source)} target="_blank" rel="noreferrer" title="Open original conversation" aria-label="Open original conversation"><ExternalLink size={15}/><span>ChatGPT</span></a>}
+  {originalURL(source)&&<a className="action" href={originalURL(source,entry.message.providerId)} target="_blank" rel="noreferrer" title="Open source message in ChatGPT" aria-label="Open original conversation"><ExternalLink size={15}/><span>ChatGPT</span></a>}
   <IconButton icon={Braces} label="Attachment metadata" onClick={()=>inspect('Attachment',{...data,source:observed,partIndex:index})}/></div>{status&&<p role="status" className="file-status">{status}</p>}{candidates?.length>0&&<div className="download-candidates"><p>Choose the matching download to move it into the archive.</p>{candidates.map(candidate=><div key={candidate.name}><span>{candidate.name} · {date(candidate.modifiedAt)}</span><button className="quiet" disabled={busy} onClick={()=>moveDownload(candidate)}>Move into archive</button></div>)}<button className="action" onClick={()=>setCandidates(null)}>Cancel</button></div>}</div>;
 }
 function Parts({entry,source,inspect}){
@@ -111,8 +112,8 @@ function App(){
   const inspect=(title,data)=>setInspection({title,text:typeof data==='string'?data:JSON.stringify(data,null,2)});
   function choose(g){if(key(g)===selected)return;setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
   useEffect(()=>{
-    let live=true,timer;
-    async function poll(){try{const d=await json('/api/list');if(live){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
+    let live=true,timer,generation=null;
+    async function poll(){try{const d=await json('/api/list'+(generation===null?'':'?since='+encodeURIComponent(generation)));if(live&&!d.unchanged){generation=d.generation;setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
     void poll();return()=>{live=false;clearTimeout(timer)};
   },[]);
   useEffect(()=>{

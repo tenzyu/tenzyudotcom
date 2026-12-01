@@ -19,7 +19,7 @@ Open a conversation and expand **Organize conversation**. Enter a group and comm
 
 ## Manage attachments
 
-- Select **ChatGPT** to open the source conversation.
+- Select **ChatGPT** to open the source conversation and locate the message with the installed userscript.
 - Select **Open local** to open archived bytes. Browser support depends on the file type.
 - Select **Find download** after downloading a file in ChatGPT. Choose the matching file and select **Move into archive**. The viewer removes the Downloads copy only after it verifies the archive association and checks that the source file has not changed.
 

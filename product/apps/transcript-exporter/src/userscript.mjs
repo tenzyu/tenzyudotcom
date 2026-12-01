@@ -3,6 +3,8 @@ import {createOutbox} from './archive-outbox.mjs';
 import {createAutoArchive} from './auto-archive.mjs';
 import {acquireHistory} from './acquire.mjs';
 import {CAPTURE_EVENT,READY_EVENT} from './page-observer.mjs';
+import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-prefetch.mjs';
+import {createMessageJump,discoverRevision} from './source-navigation.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
@@ -28,12 +30,16 @@ if(!GM_info.isIncognito){
     }
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
-  let flushing=null;
+  let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
+  const jump=createMessageJump();
+  const prefetch=createAttachmentPrefetcher({request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:text=>{attachmentStatus=text;}});
+  const prefetchCurrent=()=>{const snapshot=archive.snapshot();if(snapshot)void prefetch(snapshot,findAttachmentCandidates(document,snapshot)).catch(e=>{attachmentStatus=String(e.message??e);});};
   const flush=()=>{
     if(flushing){void outbox.flush().catch(()=>{});return flushing;}
     flushing=outbox.flush().then(count=>{
       acknowledged+=count;
       if(count)delivery='Receiver acknowledged '+count+' snapshot(s)';
+      prefetchCurrent();
     },error=>{delivery=String(error.message??error);}).finally(()=>{flushing=null;});
     return flushing;
   };
@@ -51,22 +57,24 @@ if(!GM_info.isIncognito){
       attempts++;
       if(!archive.route()){acquisition='Unsupported or non-conversation URL';return;}
       const hasDom=visibleNodes().length>0;
+      jump(location.hash,document);
       if(generationActive()){acquisition='Waiting for generation to finish';schedule();return;}
       {
         const result=await archive.reconcile();
         if(result){queued++;acquisition='Queued '+result.coverage;void flush();}
-        else acquisition=archive.networkError()?'Network assembly rejected':hasDom?'No new snapshot (unchanged or navigation pending)':'No visible message nodes or new validated response';
+        else acquisition=archive.networkError()??'No new snapshot';
         const session=archive.route();
         if(!hasDom||!session||pagination===session||interaction||document.visibilityState!=='visible')return;
         let cursor;
         try{cursor=archive.cursor();}catch{return;}
-        if(cursor===undefined||cursor===null)return;
+        if(cursor===null){const snapshot=archive.snapshot();if(snapshot)revisionStatus=discoverRevision(document,snapshot,session);prefetchCurrent();return;}
+        if(cursor===undefined)return;
         pagination=session;
         const before=interaction;
         const check=()=>{if(archive.route()!==session||interaction!==before||generationActive()||document.visibilityState!=='visible')throw new Error('Pagination interrupted');};
         void acquireHistory({
           session:{historyCursor:()=>archive.cursor(),summary:()=>({inflight:0,omitted:0})},
-          check,scroll:direction=>acquisitionScroll(direction),readDom:()=>state(null,true)
+          check,scroll:direction=>acquisitionScroll(direction),readDom:()=>state()
         }).then(schedule,error=>{lastError=String(error.message??error);});
       }
     }catch(error){lastError=String(error.message??error);acquisition='Capture failed';}
@@ -96,6 +104,7 @@ if(!GM_info.isIncognito){
   });
   observer.observe(document,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-message-id','data-message-author-role','data-testid']});
   window.addEventListener('popstate',schedule);
+  window.addEventListener('hashchange',schedule);
   window.addEventListener('pageshow',schedule);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){schedule();void flush();}});
   GM_registerMenuCommand('Pair local transcript archive',async()=>{
@@ -108,7 +117,9 @@ if(!GM_info.isIncognito){
     const route=archive.route();
     const pending=await outbox.count();
     alert([
-      'Transcript Archive 0.3.0',
+      'Transcript Archive 0.4.0',
+      'Attachment prefetch: '+attachmentStatus,
+      'Revision discovery: '+revisionStatus,
       'Conversation route: '+(route?'recognized':'not recognized'),
       'Message ID nodes: '+document.querySelectorAll('[data-message-id]').length,
       'Author role nodes: '+document.querySelectorAll('[data-message-author-role]').length,

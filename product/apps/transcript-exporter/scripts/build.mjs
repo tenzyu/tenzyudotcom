@@ -27,6 +27,7 @@ const metadata=`// ==UserScript==
 // @grant GM_registerMenuCommand
 // @grant GM_info
 // @connect 127.0.0.1
+// @connect oaiusercontent.com
 // ==/UserScript==
 `;
 await writeFile(outdir+'/transcript-exporter.user.js',metadata+await user.outputs[0].text());

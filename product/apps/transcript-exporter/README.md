@@ -46,6 +46,12 @@ journalctl --user -u transcript-receiver.service -n 50 --no-pager
 
 Use **Transcript archive status** to inspect capture, pending snapshots, and delivery. If no ordinary conversation response has been observed, reopen the conversation after generation finishes. Select **Retry pending snapshots** after restoring the receiver. Do not remove the userscript while snapshots are pending.
 
+## Attachment and revision acquisition
+
+The userscript can archive a file of at most 256 KiB when an observed attachment has a matching direct download link in its source message. The receiver accepts up to 16 MiB of automatic attachment data per UTC day. Other attachments remain on demand. The userscript never requests an unobserved provider API.
+
+Revision discovery uses exposed read-only expansion controls. If ChatGPT does not expose such a control, revision coverage remains incomplete.
+
 ## Verify
 
 ```sh
