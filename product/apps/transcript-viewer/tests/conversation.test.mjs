@@ -50,3 +50,12 @@ test('stream segments retain archived history and later complete observations su
   projection.append(observed('c',['1','2','3','4'],['a','b','test','response'],'2026-01-03','observed-complete'));m=projection.value();
   assert.deepEqual(ids(),['1','2','3','4']);
 });
+
+test('later completed stream version updates a stream-owned message without duplicating it',()=>{
+  const a=observed('a',['1'],['old'],'2026-01-01','observed-complete');
+  const b=observed('b',['2'],['first'],'2026-01-02');b.snapshot.capture.method='observed-stream';
+  const c=observed('c',['2'],['completed'],'2026-01-03');c.snapshot.capture.method='observed-stream';
+  const result=merge([a,b,c]);
+  assert.deepEqual(result.active.map(id=>result.entities.find(e=>e.id===id).message.parts[0].text),['old','completed']);
+  assert.equal(result.paths.length,3);
+});

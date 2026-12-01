@@ -204,14 +204,15 @@ export async function getObservation(directory,digest,{preview=false}={}){
     return {snapshot,bytes};
   }finally{db.close();}
 }
-export async function getMessage(directory,digest,localId){
+export async function getMessageContext(directory,digest,localId){
   const db=await openStore(directory);if(!db)return null;
   try{
-    const row=db.prepare('SELECT refs FROM observations WHERE digest=?').get(digest);if(!row)return null;
+    const row=db.prepare('SELECT refs,summary FROM observations WHERE digest=?').get(digest);if(!row)return null;
     const ref=readChunks(db,'refs',decode(row.refs)).find(([id])=>id===localId);
-    return ref?readMessage(db,ref[1]):null;
+    return ref?{source:JSON.parse(row.summary).source,message:readMessage(db,ref[1])}:null;
   }finally{db.close();}
 }
+export async function getMessage(directory,digest,localId){return (await getMessageContext(directory,digest,localId))?.message??null;}
 export class SearchIndexBuilding extends Error {constructor(){super('Search index is building. Conversation browsing is available.');}}
 function indexBounds(db){const get=db.prepare('SELECT value FROM settings WHERE key=?');const through=get.get('index-through');return through?{through:Number(through.value),cursor:Number(get.get('index-cursor').value)}:null;}
 export async function searchIndexStatus(directory){const db=await openStore(directory);if(!db)return null;try{return indexBounds(db);}finally{db.close();}}

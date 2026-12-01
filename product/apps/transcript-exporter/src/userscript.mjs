@@ -34,7 +34,7 @@ if(!GM_info.isIncognito){
     }
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
-  let liveStatus='Not connected',streamState=null,streamStatus='No observed stream';
+  let liveStatus='Not connected',streamState=null,streamStatus='No observed stream',streamStats=null;
   const readTail=createTailReader(document);
   let presentationStatus='Not captured';
   const publishLive=createLivePublisher({read:(session,sequence)=>{
@@ -102,19 +102,18 @@ if(!GM_info.isIncognito){
     try{
       const frame=JSON.parse(event.detail),session=archive.route();
       if(!session||frame.conversationId!==session.id||!Array.isArray(frame.rows)||!Array.isArray(frame.completed))return;
-      streamState=frame;
-      streamStatus=frame.interrupted?'Interrupted; not saved':frame.ended?'Stream ended':frame.rows.length?'Receiving visible stream messages':'Waiting for visible messages';
+      streamState=frame;streamStats=frame.stats??null;
+      streamStatus=frame.interrupted?'Transport interrupted; completed messages retained':frame.ended?'Stream ended':frame.rows.length?'Receiving visible stream messages':'Waiting for visible messages';
       void publishLive();
-      if(frame.ended&&!frame.interrupted&&frame.completed.length){
+      if(frame.completed.length){
         const base=archive.snapshot(),messages={},activePath=[];
         const completed=frame.completed.filter(m=>m.role==='user'||m.role==='assistant');
-        if(!completed.some(m=>m.role==='assistant')){streamStatus='No completed visible plain-text assistant message';return;}
         for(const m of completed){const key='m'+activePath.length;messages[key]=m;activePath.push(key);}
         const snapshot={schemaVersion:1,id:crypto.randomUUID(),source:{provider:'chatgpt',conversationId:session.id},title:base?.title??document.title,
           createdAt:null,updatedAt:null,exportedAt:new Date().toISOString(),
           capture:{method:'observed-stream',freshness:'unverified',rawRecordCount:completed.length},
           coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages,activePath,revisions:[]};
-        void outbox.enqueue(snapshot).then(()=>{queued++;streamStatus='Completed visible text queued';void flush();},e=>{streamStatus='Stream persistence: '+String(e.message??e);});
+        void outbox.enqueue(snapshot).then(()=>{queued++;streamStatus='Completed visible messages queued';void flush();},e=>{streamStatus='Stream persistence: '+String(e.message??e);});
       }
     }catch(e){streamStatus='Stream rejected: '+String(e.message??e);}
   });
@@ -166,6 +165,7 @@ if(!GM_info.isIncognito){
       'Rendered text: '+presentationStatus,
       'Presentation artifacts: '+artifactStatus,
       'Stream acquisition: '+streamStatus,
+      'Stream counters: '+JSON.stringify(streamStats),
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,
       'Conversation route: '+(route?'recognized':'not recognized'),

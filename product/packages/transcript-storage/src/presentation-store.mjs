@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {artifactBlocks} from '../../transcript-core/src/rich-source.mjs';
 import {validateArtifact,ARTIFACT_MAX_BYTES} from '../../transcript-core/src/presentation-artifact.mjs';
-import {getObservation} from './archive-db.mjs';
+import {getMessageContext} from './archive-db.mjs';
 import {attachBytes,loadAttachment,attachmentInfo} from './attachments.mjs';
 const hash=v=>createHash('sha256').update(v).digest('hex');
 export function presentationReference(snapshot,messageId,partIndex,blockIndex){
@@ -11,10 +11,10 @@ export function presentationReference(snapshot,messageId,partIndex,blockIndex){
   return {key:hash(JSON.stringify(['presentation-v1',snapshot.source,message.providerId,hash(part.text),partIndex,blockIndex])),size:null,anchors:block.anchors};
 }
 export async function presentationContext(directory,digest,message,part){
-  const archive=await getObservation(directory,digest,{preview:true});
-  const p=archive?.snapshot.messages[message]?.parts[part];
+  const context=await getMessageContext(directory,digest,message),p=context?.message.parts[part];
   if(!p)return null;
-  return artifactBlocks(p.text).map(b=>({block:b.index,reference:presentationReference(archive.snapshot,message,part,b.index)})).filter(b=>b.reference);
+  const snapshot={source:context.source,messages:{[message]:context.message}};
+  return artifactBlocks(p.text).map(b=>({block:b.index,reference:presentationReference(snapshot,message,part,b.index)})).filter(b=>b.reference);
 }
 export async function storePresentation(directory,reference,artifact){
   const value=validateArtifact(artifact,reference.anchors);

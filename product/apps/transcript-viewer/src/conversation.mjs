@@ -6,7 +6,7 @@ export class ProjectionLimit extends Error {}
 // Append in capture order. Each observation is read and normalized once.
 export function createConversationProjection({maxBytes=128*1024*1024}={}){
   const entities=new Map(),paths=[],byId=new Map(),digests=new Set();
-  let active=[],source,title='',bytes=0;
+  let active=[],source,title='',bytes=0;const streamOwned=new Set();
   const account=value=>{
     bytes+=Buffer.byteLength(value);
     if(bytes>maxBytes)throw new ProjectionLimit('Conversation exceeds merge budget');
@@ -44,9 +44,13 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
       // Stream segments establish chronology, not a complete provider graph.
       // Keep earlier history, suppress already-observed IDs, and let a later
       // complete GET replace the derived path.
-      const known=new Set(active.map(id=>byId.get(id)));
-      active=[...active,...next.filter(id=>!known.has(byId.get(id)))];return;
+      const positions=new Map(active.map((id,i)=>[byId.get(id),i]));
+      for(const id of next){const providerId=byId.get(id),pos=positions.get(providerId);
+        if(pos===undefined){positions.set(providerId,active.length);active.push(id);streamOwned.add(providerId);}
+        else if(streamOwned.has(providerId))active[pos]=id;
+      }return;
     }
+    for(const id of next)streamOwned.delete(byId.get(id));
     if(!active.length||snapshot.coverage.activePath==='observed-complete'){active=next;return;}
     const a=active.map(id=>byId.get(id)),b=next.map(id=>byId.get(id));
     const oldIds=new Set(a),newIds=new Set(b);

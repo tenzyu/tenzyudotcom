@@ -37,7 +37,7 @@ export function matchRequest({url,method}) {
   return {conversationId:m[1],kind,cursor};
 }
 const part=(kind,text='',language=null,availability='inline')=>({kind,text,language,availability});
-function visibleMessage(raw) {
+export function visibleMessage(raw) {
   const role=raw.author?.role, meta=raw.metadata??{}, content=raw.content;
   if(meta.is_visually_hidden_from_conversation===true||raw.channel==='analysis'||raw.channel==='system'||
     ['user_editable_context','model_editable_context','thoughts','reasoning_recap'].includes(content?.content_type))return null;
