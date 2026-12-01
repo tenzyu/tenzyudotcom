@@ -17,6 +17,13 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   const base='http://127.0.0.1:'+server.address().port;
   const page=await fetch(base);
   assert.equal(page.status,200);assert.ok(page.headers.get('content-security-policy').includes("default-src 'none'"));
+  const shared=await fetch(base+'/design-system.css');
+  assert.equal(shared.status,200);
+  const stylesheet=await shared.text();assert.ok(stylesheet.includes('--primary')&&stylesheet.includes('--muted-foreground'));
+  const font=stylesheet.match(/assets\/[A-Za-z0-9_.-]+\.woff2/)?.[0];
+  assert.ok(font,'shared stylesheet has a local font asset');
+  const fontResponse=await fetch(base+'/'+font);assert.equal(fontResponse.status,200);assert.equal(fontResponse.headers.get('content-type'),'font/woff2');
+  assert.equal((await fetch(base+'/assets/unknown.woff2')).status,404);
   const list=()=>fetch(base+'/api/list').then(r=>r.json());
   const org={method:'POST',headers:{origin:base,'x-transcript-operation':'1','content-type':'application/json'},body:JSON.stringify({kind:'labels',source:{provider:'test',conversationId:'a'},group:'Engineering',tags:['viewer']})};
   assert.equal((await fetch(base+'/api/organization',{...org,headers:{...org.headers,origin:'https://evil.invalid'}})).status,403);

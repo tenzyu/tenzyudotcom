@@ -37,7 +37,7 @@ const inlineType=mime=>{
 const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 async function designSystem(){
   const url=import.meta.resolve('@tenzyu/ui/styles.css'),root=dirname(fileURLToPath(url));
-  const stylesheet=await readFile(fileURLToPath(url),'utf8');
+  const stylesheet=await readFile(fileURLToPath(url),'utf8').catch(error=>{throw Error('Shared UI build unavailable. Run bun nx run ui:build before starting the viewer.',{cause:error});});
   const fonts=new Map();
   for(const name of await readdir(join(root,'assets'))){if(/^[A-Za-z0-9_.-]+\.woff2$/.test(name))fonts.set('/assets/'+name,join(root,'assets',name));}
   return {stylesheet,fonts};
