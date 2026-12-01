@@ -10,6 +10,7 @@ import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {listRenderedEvidence} from '../../../packages/transcript-storage/src/rendered-evidence.mjs';
 import {presentationContext,loadPresentation} from '../../../packages/transcript-storage/src/presentation-store.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
@@ -121,6 +122,11 @@ export async function startViewer(directory,port=0,{progress}={}){
         const query=url.searchParams.get('q')??'';
         if(query.length>256)return send(400,'text/plain','Query too long');
         return send(200,'application/json',JSON.stringify(await searchMessageKeys(directory,query)));
+      }
+      if(url.pathname==='/api/rendered-evidence'){
+        const id=url.searchParams.get('id')??'';
+        if(!/^[0-9a-f-]{36}$/i.test(id))return send(404,'text/plain','Not found');
+        return send(200,'application/json',JSON.stringify(await listRenderedEvidence(directory,id)));
       }
       if(url.pathname==='/api/presentation'){
         const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';

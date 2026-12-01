@@ -69,3 +69,5 @@ bun nx run transcript-viewer:verify
 ```
 
 See [Firefox acceptance](../../../.github/workflows/firefox-runtime.yml) for browser tests. The [viewer](src/viewer.jsx), [server](src/server.mjs), and [storage package](../../packages/transcript-storage/src/index.mjs) define runtime behavior.
+
+Rendered evidence is saved independently of provider history when a unique plain user prompt from an already committed stream observation anchors the visible browser tail. The evidence is not a provider message or proof of completion. The latest extending text is saved under a 64 MiB / 4,096-record budget, and the canonical assistant message takes precedence in the merged timeline. Inspect the evidence separately using the header action. Unidentified or unaligned content is not falsely promoted to a complete provider archive.

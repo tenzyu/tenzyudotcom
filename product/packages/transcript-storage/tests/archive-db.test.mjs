@@ -87,7 +87,7 @@ test('concurrent schema upgrade waits beyond the old five second busy timeout an
   const [a,b]=await Promise.all([openStore(root,{create:true}),openStore(root,{create:true})]);
   try{
     assert.ok(performance.now()-start>5000);
-    for(const connection of [a,b])assert.equal(connection.prepare('PRAGMA user_version').get().user_version,4);
+    for(const connection of [a,b])assert.equal(connection.prepare('PRAGMA user_version').get().user_version,5);
   }finally{a.close();b.close();}
   assert.equal((await exited)[0],0);
   assert.deepEqual((await getObservation(root,initial.digest)).snapshot,snapshot());

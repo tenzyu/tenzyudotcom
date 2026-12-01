@@ -4,6 +4,8 @@ import {writeObservation,initializeArchive} from '../../../packages/transcript-s
 import {parseSnapshot} from '../../../packages/transcript-core/src/index.mjs';
 import {getObservation,reservePrefetch,PREFETCH_MAX_BYTES} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {presentationContext,storePresentation,presentationInfo} from '../../../packages/transcript-storage/src/presentation-store.mjs';
+import {putRenderedEvidence} from '../../../packages/transcript-storage/src/rendered-evidence.mjs';
+import {EVIDENCE_MAX_BYTES} from '../../../packages/transcript-core/src/rendered-evidence.mjs';
 import {ARTIFACT_MAX_BYTES} from '../../../packages/transcript-core/src/presentation-artifact.mjs';
 import {putLiveFrame,LIVE_BYTES} from '../../../packages/transcript-storage/src/live.mjs';
 import {attachmentReference,attachBytes,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
@@ -33,6 +35,15 @@ export async function startReceiver({directory,token,port=17383}){
         const frame=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,length)));
         await putLiveFrame(directory,frame);return send(200,{ok:true});
       }catch{if(!res.destroyed)return send(400,{ok:false,error:'Live frame rejected'});return;}
+    }
+    if(req.method==='POST'&&url.pathname==='/v1/rendered-evidence'){
+      if(req.headers['content-type']?.split(';')[0]!=='application/json')return send(415,{ok:false,error:'Unsupported content type'});
+      let length=0;const chunks=[];
+      try{
+        for await(const chunk of req){length+=chunk.length;if(length>EVIDENCE_MAX_BYTES){req.destroy();return;}chunks.push(chunk);}
+        const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,length)));
+        return send(200,{ok:true,...await putRenderedEvidence(directory,value)});
+      }catch(e){if(!res.destroyed)return send(409,{ok:false,error:'Rendered evidence rejected'});return;}
     }
     if(url.pathname==='/v1/presentation'&&['GET','POST'].includes(req.method)){
       const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'',block=url.searchParams.get('block')??'';

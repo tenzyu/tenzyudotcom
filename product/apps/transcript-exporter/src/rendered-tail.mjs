@@ -8,7 +8,7 @@ export function captureRenderedTail(document){
   const root=roots[0],parts=[];let remaining=24000,visited=0,truncated=false;
   // A rendered composer is an end boundary, not conversation content. Ignore
   // everything that follows it in DOM order, including app disclaimer text.
-  const editors=[...root.querySelectorAll('textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[aria-hidden="true"]')&&document.defaultView.getComputedStyle(el).visibility==='visible');
+  const editors=[...document.querySelectorAll('textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[aria-hidden="true"]')&&document.defaultView.getComputedStyle(el).visibility==='visible');
   const innermost=editors.filter(el=>!editors.some(other=>el!==other&&el.contains(other)));
   const editor=innermost.length===1?innermost[0]:null;
   function visit(node,depth){
@@ -32,7 +32,7 @@ export function captureRenderedTail(document){
     if(block)parts.push('\n');
   }
   visit(root,0);
-  const text=parts.reverse().join('').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(-24000);
+  const text=parts.reverse().join('').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(-24000).replace(/(?:^|\n)\s*(?:ChatGPT は間違えることがあります。重要な情報は確認してください。|ChatGPT can make mistakes\. Check important info\.)\s*$/u,'').trim();
   return text?{text,truncated}:null;
 }
 export function createTailReader(document){

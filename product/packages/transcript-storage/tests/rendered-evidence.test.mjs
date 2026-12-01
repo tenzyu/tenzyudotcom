@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {writeObservation} from '../src/index.mjs';
+import {putRenderedEvidence,listRenderedEvidence} from '../src/rendered-evidence.mjs';
+import {evidenceForTimeline,evidenceAfterPrompt} from '../../transcript-core/src/rendered-evidence.mjs';
+const m=(role,text,id)=>({providerId:id,role,createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text,language:null,availability:'inline'}]});
+test('rendered evidence is durable, bounded by a real user anchor, and never duplicates a canonical response',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'rendered-evidence-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const user=m('user','test5','u5');
+  const snapshot={schemaVersion:1,id:'s',source:{provider:'chatgpt',conversationId:'c'},title:'Thread',createdAt:null,updatedAt:null,exportedAt:'2026-01-01T00:00:00Z',capture:{method:'observed-stream',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages:{m0:user},activePath:['m0'],revisions:[]};
+  const {digest}=await writeObservation(dir,snapshot);
+  const put=rendered=>putRenderedEvidence(dir,{digest,messageId:'m0',rendered});
+  assert.equal((await put('test5\n\nresponse')).saved,true);
+  assert.equal((await put('test5\n\nresponse extended')).changed,true);
+  assert.equal((await put('test5\n\nresponse')).reason,'non-extension');
+  assert.equal((await put('test5\n\ntest5\n\nwrong')).reason,'not-aligned');
+  const rows=await listRenderedEvidence(dir,'c');assert.equal(rows.length,1);assert.equal(rows[0].text,'response extended');
+  assert.equal(evidenceAfterPrompt('test5\nresponse\nChatGPT は間違えることがあります。重要な情報は確認してください。','test5'),'response');
+  const entries=[{id:'e0',message:user}];assert.equal(evidenceForTimeline(entries,rows).size,1);
+  assert.equal(evidenceForTimeline([...entries,{id:'e1',message:m('assistant','response extended','a5')}],rows).size,0);
+});

@@ -69,9 +69,10 @@ function decodeObservation(db,row){
 function createLiveTable(db){
   db.exec("CREATE TABLE live_frames(session TEXT PRIMARY KEY,sequence INTEGER NOT NULL,conversation_id TEXT NOT NULL,changed_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,payload TEXT NOT NULL) WITHOUT ROWID; PRAGMA user_version=3;");
 }
+function createEvidenceTable(db){db.exec("CREATE TABLE IF NOT EXISTS rendered_evidence(key TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,anchor_id TEXT NOT NULL,prompt TEXT NOT NULL,text TEXT NOT NULL,observed_at TEXT NOT NULL,size INTEGER NOT NULL,source_digest TEXT NOT NULL) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS rendered_evidence_conversation ON rendered_evidence(conversation_id); PRAGMA user_version=5;");}
 function migrate(db,version,progress){
-  if(version===3){db.exec('PRAGMA user_version=4;');return;}
-  if(version===2){createLiveTable(db);db.exec('PRAGMA user_version=4;');return;}
+  if(version===3||version===4){createEvidenceTable(db);return;}
+  if(version===2){createLiveTable(db);createEvidenceTable(db);return;}
   if(version===0){
     db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, preview BLOB); CREATE TABLE observations(digest TEXT PRIMARY KEY, summary TEXT NOT NULL, header BLOB NOT NULL, refs BLOB NOT NULL, original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL, conversation_id TEXT NOT NULL, group_name TEXT NOT NULL, tags TEXT NOT NULL, PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;');
   }else if(version===1)db.exec('ALTER TABLE messages ADD COLUMN preview BLOB;');
@@ -88,14 +89,14 @@ function migrate(db,version,progress){
   }
   db.exec("CREATE INDEX observation_source ON observations(json_extract(summary,'$.source.provider'),json_extract(summary,'$.source.conversationId')); CREATE TABLE prefetch_receipts(day TEXT NOT NULL,ref TEXT NOT NULL,size INTEGER NOT NULL,PRIMARY KEY(day,ref)) WITHOUT ROWID; INSERT INTO settings(key,value) VALUES ('archive-generation','1'); PRAGMA user_version=2;");
   createLiveTable(db);
-  db.exec('PRAGMA user_version=4;');
+  createEvidenceTable(db);
 }
 export function databaseBudget(){
   const value=Number(process.env.TRANSCRIPT_DATABASE_MAX_BYTES??defaultBudget);
   if(!Number.isSafeInteger(value)||value<16*1024**2)throw Error('Invalid TRANSCRIPT_DATABASE_MAX_BYTES');
   return value;
 }
-const schemaVersion=4,initializationDeadlineMs=10*60*1000;
+const schemaVersion=5,initializationDeadlineMs=10*60*1000;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=error=>Number.isInteger(error?.errcode)&&[5,6].includes(error.errcode&255);
 async function retryBusy(operation,deadline,progress){

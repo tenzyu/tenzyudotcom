@@ -63,3 +63,5 @@ See [Firefox acceptance](../../../.github/workflows/firefox-runtime.yml) for bro
 ## Presentation artifacts
 
 Rendered rich blocks are collected only when their literal anchors uniquely match a saved source block. Open the original conversation to collect older artifacts. The receiver validates and stores the inert presentation in the same CAS as attachments. No extra provider requests are issued.
+
+Explicit completed stream messages are queued immediately, even if the transport later closes without a terminal marker. The receiver can also preserve a bounded rendered excerpt after a unique, durably identified user prompt. This evidence has distinct provenance and does not claim provider identity or completion. No provider requests or reloads are issued by the exporter.
