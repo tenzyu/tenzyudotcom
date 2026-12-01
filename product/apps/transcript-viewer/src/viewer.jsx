@@ -27,20 +27,27 @@ const Markdown=memo(function Markdown({text}){
 function Pretty({text}){let value=text;try{value=JSON.stringify(JSON.parse(text),null,2)}catch{}return <pre className="payload">{value||'No content was captured.'}</pre>}
 function Attachment({part,entry,index,source,inspect}){
   const data=partData(part),observed=entry.observations.at(-1),file=useRef(null);
-  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false),[candidates,setCandidates]=useState(null);
+  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false),[candidates,setCandidates]=useState(null),[archived,setArchived]=useState(null);
+  const url=observed?'/api/attachment?'+new URLSearchParams({id:observed.digest,message:observed.messageId,part:String(index)}):null;
+  const canAttach=!!(url&&data&&part.availability==='reference-only'&&typeof data.id==='string'&&/^file[-_][A-Za-z0-9_-]{1,128}$/.test(data.id)&&typeof data.name==='string'&&!!data.name);
+  useEffect(()=>{
+    if(!canAttach)return;
+    let live=true;
+    const refresh=()=>{void json(url.replace('/api/attachment','/api/attachment-status')).then(result=>{if(live)setArchived(result.archived);},()=>{if(live)setArchived(null);});};
+    refresh();window.addEventListener('transcript-archive-changed',refresh);
+    return()=>{live=false;window.removeEventListener('transcript-archive-changed',refresh);};
+  },[url,canAttach]);
   if(!data||!observed)return <div className="missing"><Paperclip size={15}/>{part.text||'Attachment unavailable'}</div>;
-  const url='/api/attachment?'+new URLSearchParams({id:observed.digest,message:observed.messageId,part:String(index)});
-  const canAttach=part.availability==='reference-only'&&typeof data.id==='string'&&/^file[-_][A-Za-z0-9_-]{1,128}$/.test(data.id)&&typeof data.name==='string'&&!!data.name;
   async function retrieve(){setBusy(true);setStatus('');try{download(await (await api(url)).blob(),data.name||'attachment');setStatus('Saved a copy to Downloads.');}catch{setStatus('Not archived. Open in ChatGPT to download, then find the download here.');}finally{setBusy(false)}}
   async function findDownload(){setBusy(true);setStatus('');try{const rows=await json(url.replace('/api/attachment','/api/download-candidates'));setCandidates(rows);if(!rows.length)setStatus('No matching download found. Open in ChatGPT or select a local file.');}catch(e){setStatus(e.message)}finally{setBusy(false)}}
-  async function moveDownload(candidate){setBusy(true);setStatus('');try{const result=await post(url.replace('/api/attachment','/api/adopt-attachment'),candidate);setCandidates(null);setStatus(result.moved?'Archived. Original download moved into the archive.':'Archived, but the Downloads copy was retained because removal was unsafe or failed.');}catch(e){setStatus(e.message)}finally{setBusy(false)}}
+  async function moveDownload(candidate){setBusy(true);setStatus('');try{const result=await post(url.replace('/api/attachment','/api/adopt-attachment'),candidate);setCandidates(null);setArchived(true);setStatus(result.moved?'Archived. Original download moved into the archive.':'Archived, but the Downloads copy was retained because removal was unsafe or failed.');}catch(e){setStatus(e.message)}finally{setBusy(false)}}
   async function attach(e){const selected=e.target.files?.[0];e.target.value='';if(!selected)return;setBusy(true);setStatus('');try{
     if(selected.size>64*1024*1024)throw Error('File exceeds the 64 MiB archive limit.');
     if(data.size!=null&&selected.size!==data.size)throw Error('Size differs from the observed file.');
-    await api(url,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Transcript-Attachment':'1'},body:selected});setStatus('Archived. Available for download.');
+    await api(url,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Transcript-Attachment':'1'},body:selected});setArchived(true);setStatus('Archived. Available for download.');
   }catch(e){setStatus(e.message)}finally{setBusy(false)}}
-  return <div className="attachment"><div className="file-icon"><FileText size={21}/></div><div className="file-info"><strong>{data.name||'Attachment'}</strong><small>{[data.mime,data.size==null?null:new Intl.NumberFormat(undefined,{style:'unit',unit:'byte',notation:'compact'}).format(data.size),'On demand'].filter(Boolean).join(' · ')}</small></div><div className="file-actions">
-  {canAttach&&<><a className="action" href={url+'&view=1'} target="_blank" rel="noreferrer" title="Open archived file without saving a copy">Open local</a><IconButton icon={Download} label="Download archived file" disabled={busy} onClick={retrieve}/><button className="action" disabled={busy} onClick={findDownload}>Find download</button><IconButton icon={Upload} label="Attach local file" disabled={busy} onClick={()=>file.current.click()}/><input ref={file} type="file" hidden onChange={attach}/></>}
+  return <div className="attachment"><div className="file-icon"><FileText size={21}/></div><div className="file-info"><strong>{data.name||'Attachment'}</strong><small>{[data.mime,data.size==null?null:new Intl.NumberFormat(undefined,{style:'unit',unit:'byte',notation:'compact'}).format(data.size),archived===true?'Archived':archived===false?'On demand':'Checking…'].filter(Boolean).join(' · ')}</small></div><div className="file-actions">
+  {canAttach&&<>{archived===true?<><a className="action" href={url+'&view=1'} target="_blank" rel="noreferrer" title="Open archived file without saving a copy">Open local</a><IconButton icon={Download} label="Download archived file" disabled={busy} onClick={retrieve}/></>:<button className="action" disabled={busy} onClick={findDownload}>Find download</button>}<IconButton icon={Upload} label="Attach local file" disabled={busy} onClick={()=>file.current.click()}/><input ref={file} type="file" hidden onChange={attach}/></>}
   {originalURL(source)&&<a className="action" href={originalURL(source,entry.message.providerId)} target="_blank" rel="noreferrer" title="Open source message in ChatGPT" aria-label="Open original conversation"><ExternalLink size={15}/><span>ChatGPT</span></a>}
   <IconButton icon={Braces} label="Attachment metadata" onClick={()=>inspect('Attachment',{...data,source:observed,partIndex:index})}/></div>{status&&<p role="status" className="file-status">{status}</p>}{candidates?.length>0&&<div className="download-candidates"><p>Choose the matching download to move it into the archive.</p>{candidates.map(candidate=><div key={candidate.name}><span>{candidate.name} · {date(candidate.modifiedAt)}</span><button className="quiet" disabled={busy} onClick={()=>moveDownload(candidate)}>Move into archive</button></div>)}<button className="action" onClick={()=>setCandidates(null)}>Cancel</button></div>}</div>;
 }
@@ -122,7 +129,7 @@ function App(){
           const target=wanted;
           const d=await json('/api/list'+(generation===null?'':'?since='+encodeURIComponent(generation)));
           if(!live)return;
-          generation=d.generation;
+          const changed=generation!==d.generation;generation=d.generation;if(changed)window.dispatchEvent(new Event('transcript-archive-changed'));
           if(!d.unchanged){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}
           if(wanted===target)wanted=generation;
         }

@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
-import {attachmentReference,loadAttachment,attachBytes} from '../../../packages/transcript-storage/src/attachments.mjs';
+import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
@@ -125,11 +125,12 @@ export async function startViewer(directory,port=0){
         if(!archive)archive=await loadArchive(await reconcile(),digest);
         return archive?send(200,'application/json',archive.bytes):send(404,'text/plain','Not found');
       }
-      if(['/api/attachment','/api/download-candidates','/api/adopt-attachment'].includes(url.pathname)){
+      if(['/api/attachment','/api/attachment-status','/api/download-candidates','/api/adopt-attachment'].includes(url.pathname)){
         const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
         if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d+$/.test(part))return send(404,'text/plain','Not found');
         const archive=await getObservation(directory,digest,{preview:true});
         const reference=archive&&attachmentReference(archive.snapshot,message,Number(part));
+        if(url.pathname==='/api/attachment-status')return send(200,'application/json',JSON.stringify(await attachmentInfo(directory,reference)));
         if(url.pathname==='/api/download-candidates'){
           if(!reference)return send(404,'text/plain','Attachment reference not found');
           return send(200,'application/json',JSON.stringify(await findDownloadCandidates(directory,reference)));
@@ -154,7 +155,7 @@ export async function startViewer(directory,port=0){
             for await(const chunk of req){if(length+chunk.length>declared)return send(413,'text/plain','Attachment too large');chunk.copy(bytes,length);length+=chunk.length;}
             if(length!==declared)return send(400,'text/plain','Incomplete attachment');
             return send(200,'application/json',JSON.stringify(await attachBytes(directory,reference,bytes)));
-          }catch(error){return send(409,'text/plain','Could not associate attachment: '+(error.message==='Attachment association conflict'?'conflicting file':'storage rejected file'));}
+          }catch(error){return send(409,'text/plain','Could not associate attachment: '+(error.message==='Attachment association conflict'?'conflicting file':error.message==='Attachment storage budget exceeded'?'attachment storage budget exceeded':'storage rejected file'));}
           finally{uploadActive=false;}
         }
         const bytes=reference&&await loadAttachment(directory,reference);

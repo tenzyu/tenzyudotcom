@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {attachmentReference,attachFile,loadAttachment} from '../src/attachments.mjs';
+import {attachmentReference,attachFile,attachBytes,loadAttachment,attachmentInfo} from '../src/attachments.mjs';
 test('explicit attachment association preserves exact bytes and rejects replacement',async t=>{
   const root=await mkdtemp(join(tmpdir(),'attachments-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const snapshot={source:{provider:'chatgpt',conversationId:'c'},messages:{m0:{parts:[{kind:'file',availability:'reference-only',text:JSON.stringify({id:'file-test',name:'report.bin',size:3,mime:'application/octet-stream'})}]}}};
@@ -16,7 +16,26 @@ test('explicit attachment association preserves exact bytes and rejects replacem
   assert.deepEqual(await loadAttachment(root,ref),Buffer.from([0,255,1]));
   await writeFile(file,Buffer.from([0,255,2]));
   await assert.rejects(attachFile(root,ref,file),/conflict/);
+  assert.equal((await readdir(join(root,'.assets','objects'))).length,1);
+  assert.equal((await attachmentInfo(root,ref)).archived,true);
   assert.deepEqual(await loadAttachment(root,ref),Buffer.from([0,255,1]));
   await writeFile(file,'too long');
   await assert.rejects(attachFile(root,ref,file),/size/);
+});
+
+test('CAS allocation budget serializes competing writes and preserves the accepted attachment',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'attachment-budget-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const previous=process.env.TRANSCRIPT_ATTACHMENT_MAX_BYTES;
+  process.env.TRANSCRIPT_ATTACHMENT_MAX_BYTES=8192;
+  t.after(()=>{if(previous===undefined)delete process.env.TRANSCRIPT_ATTACHMENT_MAX_BYTES;else process.env.TRANSCRIPT_ATTACHMENT_MAX_BYTES=previous;});
+  const a={key:'a'.repeat(64),size:3},b={key:'b'.repeat(64),size:3};
+  const results=await Promise.allSettled([attachBytes(root,a,Buffer.from('abc')),attachBytes(root,b,Buffer.from('xyz'))]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.filter(r=>r.status==='rejected').length,1);
+  const accepted=results[0].status==='fulfilled'?a:b;
+  const bytes=accepted===a?Buffer.from('abc'):Buffer.from('xyz');
+  assert.deepEqual(await loadAttachment(root,accepted),bytes);
+  assert.equal((await readdir(join(root,'.assets','objects'))).length,1);
+  assert.equal((await readdir(join(root,'.assets','refs'))).length,1);
+  await attachBytes(root,accepted,bytes);
 });

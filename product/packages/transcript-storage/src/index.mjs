@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {parseSnapshot} from '../../transcript-core/src/index.mjs';
 
 import {listObservations,getObservation,writeObservation,openStore,initializeArchive,databaseBudget} from './archive-db.mjs';
+import {attachmentBudget} from './attachments.mjs';
 export {writeObservation,initializeArchive};
 
 const MAX_BYTES=64*1024*1024;
@@ -107,5 +108,5 @@ export async function archiveUsage(directory){
   await visit(root);
   const db=await openStore(root);let observations=0,uniqueMessages=0;
   if(db){try{observations=db.prepare('SELECT count(*) AS n FROM observations').get().n;uniqueMessages=db.prepare('SELECT count(*) AS n FROM messages').get().n;}finally{db.close();}}
-  return {categories,observations,uniqueMessages,databaseBudgetBytes:databaseBudget(),retention:'retain-all; reject new writes when budget is exhausted',totalBytes:Object.values(categories).reduce((n,c)=>n+c.bytes,0),allocatedBytes:Object.values(categories).reduce((n,c)=>n+c.allocatedBytes,0)};
+  return {categories,observations,uniqueMessages,databaseBudgetBytes:databaseBudget(),attachmentBudgetBytes:attachmentBudget(),retention:'retain-all; reject new writes when budget is exhausted',totalBytes:Object.values(categories).reduce((n,c)=>n+c.bytes,0),allocatedBytes:Object.values(categories).reduce((n,c)=>n+c.allocatedBytes,0)};
 }

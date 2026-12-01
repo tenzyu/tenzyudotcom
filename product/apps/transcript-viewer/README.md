@@ -42,9 +42,9 @@ systemctl --user start transcript-receiver.service
 
 The command moves verified originals to the backup directory. Inspect the reported `retained` and `invalid` counts before removing any backup. Open the viewer again and select **Storage** to inspect archive usage.
 
-## Set the database budget
+## Set storage budgets
 
-Set `TRANSCRIPT_DATABASE_MAX_BYTES` for the receiver and viewer to change the default 4 GiB SQLite page budget. Writes fail when the budget is exhausted. Existing observations are retained. The budget excludes WAL files, backups, and attachment objects.
+Set `TRANSCRIPT_DATABASE_MAX_BYTES` for the receiver and viewer to change the default 4 GiB SQLite page budget. Writes fail when the budget is exhausted. Existing observations are retained. Set `TRANSCRIPT_ATTACHMENT_MAX_BYTES` to change the default 8 GiB allocation budget for CAS objects and references. Existing attachments are retained. Both budgets exclude temporary files and backups; the database budget also excludes its WAL.
 
 ## Back up the archive
 
