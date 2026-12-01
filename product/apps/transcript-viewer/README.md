@@ -31,7 +31,7 @@ Archived rich layouts and resolved static diagrams render locally. Diagrams with
 
 ## Organize conversations
 
-Open a conversation and expand **Organize conversation**. Enter a group and comma-separated tags, then select **Save**. Filter the sidebar by group, tag, or search text. Drag the sidebar separator to resize it.
+Open a conversation and expand **Organize conversation**. Enter a slash-delimited group path such as `Engineering/splitcast/Capture` and comma-separated tags, then select **Save**. Existing group paths and tags appear as input suggestions. The sidebar displays collapsible nested groups; selecting a parent group filter includes descendants. Use the star in the conversation header to add or remove a favorite. Favorites are shortcuts, not additional archive copies, and obey the sidebar filters. Group paths, tags and favorites are stored in `labels` in `.transcripts.sqlite3`; sidebar width is stored in `settings`. Drag the sidebar separator to resize it.
 
 ## Manage attachments
 

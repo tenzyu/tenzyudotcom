@@ -78,13 +78,18 @@ def main():
             until(lambda:js("return document.querySelector('.markdown strong')?.textContent==='Fixture answer'"),"rendered answer")
             assert js("return document.querySelector('.file-actions a[aria-label=\"Open original conversation\"]').href") == "https://chatgpt.com/c/"+CID
             js("document.querySelector('.organization summary').click()")
-            for selector,value in [(".organization input[placeholder='Project or collection']","Engineering"),(".organization input[placeholder='research, active, engineering']","viewer, archive")]:
+            for selector,value in [(".organization input[placeholder='Project or collection']","Engineering/splitcast/Capture"),(".organization input[placeholder='research, active, engineering']","viewer, archive")]:
                 element=request("POST",session+"/element",{"using":"css selector","value":selector})
                 eid=element["element-6066-11e4-a52e-4f735466cecf"]
                 request("POST",session+"/element/"+eid+"/value",{"text":value})
             js("document.querySelector('.organization form button').click()")
             until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"group assignment")
             assert js("return document.querySelector('.thread-tags').textContent.includes('viewer')")
+            assert js("return !!document.querySelector('[data-group-path=\"Engineering\"] [data-group-path=\"Engineering/splitcast\"] [data-group-path=\"Engineering/splitcast/Capture\"]')")
+            js("document.querySelector('[aria-label=\"Add to favorites\"]').click()")
+            until(lambda:js("return document.querySelector('.favorites .thread')?.textContent.includes('Fixture thread')"),"favorite added")
+            js("document.querySelector('.organization summary').click()")
+            assert js("return document.querySelector('[aria-label=\"Remove from favorites\"]').getAttribute('aria-pressed')==='true'")
             old=js("return document.querySelector('.sidebar').getBoundingClientRect().width")
             js("document.querySelector('.sidebar-resizer').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))")
             until(lambda:js("return document.querySelector('.sidebar').getBoundingClientRect().width")>old,"sidebar resize")
@@ -186,6 +191,7 @@ def main():
             until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('test5 正常受信。') && !document.querySelector('.unbound-tail')"),"canonical response replaces rendered evidence")
             assert js("return document.querySelector('.timeline').textContent.split('test5 正常受信。').length===2")
             until(lambda:js("return document.querySelector('.sidebar').getBoundingClientRect().width")>old,"sidebar width persisted")
+            until(lambda:js("return document.querySelector('.favorites .thread')?.textContent.includes('Fixture thread')"),"favorite persisted")
             until(lambda:js("return document.querySelector('.presentation-artifact')?.textContent.includes('README.md')"),"presentation persisted")
             print(json.dumps({"organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
         finally:

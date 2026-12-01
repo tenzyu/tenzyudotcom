@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {mkdir,realpath,lstat,open} from 'node:fs/promises';
 import {join} from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
+import {groupPath} from '../../transcript-core/src/organization.mjs';
 import {semanticDigest,validateSnapshot,parseSnapshot} from '../../transcript-core/src/index.mjs';
 
 const limit=64*1024*1024,chunkSize=128,defaultBudget=4*1024**3;
@@ -70,9 +71,11 @@ function createLiveTable(db){
   db.exec("CREATE TABLE live_frames(session TEXT PRIMARY KEY,sequence INTEGER NOT NULL,conversation_id TEXT NOT NULL,changed_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,payload TEXT NOT NULL) WITHOUT ROWID; PRAGMA user_version=3;");
 }
 function createEvidenceTable(db){db.exec("CREATE TABLE IF NOT EXISTS rendered_evidence(key TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,anchor_id TEXT NOT NULL,prompt TEXT NOT NULL,text TEXT NOT NULL,observed_at TEXT NOT NULL,size INTEGER NOT NULL,source_digest TEXT NOT NULL) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS rendered_evidence_conversation ON rendered_evidence(conversation_id); PRAGMA user_version=5;");}
+function addFavorites(db){db.exec('ALTER TABLE labels ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)); PRAGMA user_version=6;');}
 function migrate(db,version,progress){
-  if(version===3||version===4){createEvidenceTable(db);return;}
-  if(version===2){createLiveTable(db);createEvidenceTable(db);return;}
+  if(version===5){addFavorites(db);return;}
+  if(version===3||version===4){createEvidenceTable(db);addFavorites(db);return;}
+  if(version===2){createLiveTable(db);createEvidenceTable(db);addFavorites(db);return;}
   if(version===0){
     db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, preview BLOB); CREATE TABLE observations(digest TEXT PRIMARY KEY, summary TEXT NOT NULL, header BLOB NOT NULL, refs BLOB NOT NULL, original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL, conversation_id TEXT NOT NULL, group_name TEXT NOT NULL, tags TEXT NOT NULL, PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;');
   }else if(version===1)db.exec('ALTER TABLE messages ADD COLUMN preview BLOB;');
@@ -90,13 +93,14 @@ function migrate(db,version,progress){
   db.exec("CREATE INDEX observation_source ON observations(json_extract(summary,'$.source.provider'),json_extract(summary,'$.source.conversationId')); CREATE TABLE prefetch_receipts(day TEXT NOT NULL,ref TEXT NOT NULL,size INTEGER NOT NULL,PRIMARY KEY(day,ref)) WITHOUT ROWID; INSERT INTO settings(key,value) VALUES ('archive-generation','1'); PRAGMA user_version=2;");
   createLiveTable(db);
   createEvidenceTable(db);
+  addFavorites(db);
 }
 export function databaseBudget(){
   const value=Number(process.env.TRANSCRIPT_DATABASE_MAX_BYTES??defaultBudget);
   if(!Number.isSafeInteger(value)||value<16*1024**2)throw Error('Invalid TRANSCRIPT_DATABASE_MAX_BYTES');
   return value;
 }
-const schemaVersion=5,initializationDeadlineMs=10*60*1000;
+const schemaVersion=6,initializationDeadlineMs=10*60*1000;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=error=>Number.isInteger(error?.errcode)&&[5,6].includes(error.errcode&255);
 async function retryBusy(operation,deadline,progress){
@@ -262,13 +266,17 @@ export async function listObservations(directory,query='',source=null){
 }
 export async function getOrganization(directory){
   const db=await openStore(directory);if(!db)return {labels:[],sidebarWidth:258};
-  try{return {labels:db.prepare('SELECT provider,conversation_id,group_name,tags FROM labels ORDER BY provider,conversation_id').all().map(r=>({source:{provider:r.provider,conversationId:r.conversation_id},group:r.group_name,tags:JSON.parse(r.tags)})),sidebarWidth:Number(db.prepare("SELECT value FROM settings WHERE key='sidebar-width'").get()?.value??258)};}finally{db.close();}
+  try{return {labels:db.prepare('SELECT provider,conversation_id,group_name,tags,favorite FROM labels ORDER BY provider,conversation_id').all().map(r=>({source:{provider:r.provider,conversationId:r.conversation_id},group:r.group_name,tags:JSON.parse(r.tags),favorite:!!r.favorite})),sidebarWidth:Number(db.prepare("SELECT value FROM settings WHERE key='sidebar-width'").get()?.value??258)};}finally{db.close();}
 }
 export async function setOrganization(directory,value){
   if(value?.kind==='labels'){
     const {source,group,tags}=value;
     if(!source||![source.provider,source.conversationId].every(s=>typeof s==='string'&&s.length>0&&s.length<=512)||typeof group!=='string'||group.length>100||!Array.isArray(tags)||tags.length>30||!tags.every(t=>typeof t==='string'&&t.trim().length>0&&t.length<=100))throw Error('Invalid organization labels');
-    const db=await openStore(directory,{create:true});try{db.prepare('INSERT INTO labels VALUES (?,?,?,?) ON CONFLICT(provider,conversation_id) DO UPDATE SET group_name=excluded.group_name,tags=excluded.tags').run(source.provider,source.conversationId,group.trim(),JSON.stringify([...new Set(tags.map(t=>t.trim()))]));}finally{db.close();}
+    const db=await openStore(directory,{create:true});try{db.prepare('INSERT INTO labels(provider,conversation_id,group_name,tags) VALUES (?,?,?,?) ON CONFLICT(provider,conversation_id) DO UPDATE SET group_name=excluded.group_name,tags=excluded.tags').run(source.provider,source.conversationId,groupPath(group),JSON.stringify([...new Set(tags.map(t=>t.trim()))]));}finally{db.close();}
+  }else if(value?.kind==='favorite'){
+    const {source,favorite}=value;
+    if(!source||![source.provider,source.conversationId].every(s=>typeof s==='string'&&s.length>0&&s.length<=512)||typeof favorite!=='boolean')throw Error('Invalid favorite update');
+    const db=await openStore(directory,{create:true});try{db.prepare("INSERT INTO labels(provider,conversation_id,group_name,tags,favorite) VALUES (?,?,'','[]',?) ON CONFLICT(provider,conversation_id) DO UPDATE SET favorite=excluded.favorite").run(source.provider,source.conversationId,Number(favorite));}finally{db.close();}
   }else if(value?.kind==='sidebar'&&Number.isSafeInteger(value.width)&&value.width>=180&&value.width<=650){
     const db=await openStore(directory,{create:true});try{db.prepare("INSERT INTO settings VALUES ('sidebar-width',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(value.width));}finally{db.close();}
   }else throw Error('Invalid organization update');

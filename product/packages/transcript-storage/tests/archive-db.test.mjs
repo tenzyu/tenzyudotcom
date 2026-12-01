@@ -28,7 +28,7 @@ test('compressed messages are shared, original bytes and legacy JSON remain read
   assert.deepEqual((await loadArchive(index,a.digest)).bytes,raw);
   await setOrganization(root,{kind:'labels',source:first.source,group:'Engineering',tags:['one','one','two']});
   await setOrganization(root,{kind:'sidebar',width:420});
-  assert.deepEqual(await getOrganization(root),{labels:[{source:first.source,group:'Engineering',tags:['one','two']}],sidebarWidth:420});
+  assert.deepEqual(await getOrganization(root),{labels:[{source:first.source,group:'Engineering',tags:['one','two'],favorite:false}],sidebarWidth:420});
   await assert.rejects(setOrganization(root,{kind:'sidebar',width:10000}));
 });
 
@@ -76,7 +76,7 @@ test('concurrent schema upgrade waits beyond the old five second busy timeout an
   const root=await mkdtemp(join(tmpdir(),'archive-migration-lock-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const initial=await writeObservation(root,snapshot());
   const db=await openStore(root,{create:true});
-  try{db.exec('DROP TABLE live_frames; PRAGMA user_version=2;');}finally{db.close();}
+  try{db.exec('DROP TABLE live_frames; ALTER TABLE labels DROP COLUMN favorite; PRAGMA user_version=2;');}finally{db.close();}
   const locker=spawn(process.execPath,['--input-type=module','-e',
     "import {DatabaseSync} from 'node:sqlite';const db=new DatabaseSync(process.argv[1]);db.exec('BEGIN IMMEDIATE');console.log('locked');setTimeout(()=>{db.exec('COMMIT');db.close();},6200);",join(root,'.transcripts.sqlite3')],{stdio:['ignore','pipe','pipe']});
   const exited=once(locker,'exit');
@@ -87,7 +87,7 @@ test('concurrent schema upgrade waits beyond the old five second busy timeout an
   const [a,b]=await Promise.all([openStore(root,{create:true}),openStore(root,{create:true})]);
   try{
     assert.ok(performance.now()-start>5000);
-    for(const connection of [a,b])assert.equal(connection.prepare('PRAGMA user_version').get().user_version,5);
+    for(const connection of [a,b])assert.equal(connection.prepare('PRAGMA user_version').get().user_version,6);
   }finally{a.close();b.close();}
   assert.equal((await exited)[0],0);
   assert.deepEqual((await getObservation(root,initial.digest)).snapshot,snapshot());
@@ -115,4 +115,22 @@ test('v1 migration opens before FTS rebuild, preserves original bytes and resume
   assert.equal(await searchIndexStatus(root),null);
   assert.equal((await scanArchive(root,'日本語 original')).groups.length,1);
   assert.deepEqual((await getObservation(root,fresh.digest)).snapshot,snapshot('new message','new'));
+});
+
+test('v5 organization migration preserves labels and independent favorite updates',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'archive-organization-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const {source}=snapshot();
+  await setOrganization(root,{kind:'labels',source,group:'Engineering',tags:['日本語','active']});
+  const db=await openStore(root,{create:true});try{db.exec('ALTER TABLE labels DROP COLUMN favorite; PRAGMA user_version=5;');}finally{db.close();}
+  const migrated=await openStore(root,{create:true});migrated.close();
+  assert.deepEqual((await getOrganization(root)).labels,[{source,group:'Engineering',tags:['日本語','active'],favorite:false}]);
+  await setOrganization(root,{kind:'favorite',source,favorite:true});
+  await setOrganization(root,{kind:'labels',source,group:' Engineering / splitcast / Capture ',tags:['active','active']});
+  assert.deepEqual((await getOrganization(root)).labels,[{source,group:'Engineering/splitcast/Capture',tags:['active'],favorite:true}]);
+  await setOrganization(root,{kind:'favorite',source,favorite:false});
+  assert.deepEqual((await getOrganization(root)).labels,[{source,group:'Engineering/splitcast/Capture',tags:['active'],favorite:false}]);
+  const other={provider:'chatgpt',conversationId:'other'};
+  await setOrganization(root,{kind:'favorite',source:other,favorite:true});
+  assert.deepEqual((await getOrganization(root)).labels.find(l=>l.source.conversationId==='other'),{source:other,group:'',tags:[],favorite:true});
+  await assert.rejects(()=>setOrganization(root,{kind:'favorite',source,favorite:'true'}));
 });
