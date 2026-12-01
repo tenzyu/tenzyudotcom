@@ -27,7 +27,7 @@ Set `TRANSCRIPT_DOWNLOADS_DIR` before starting the viewer if your Downloads dire
 
 ## Compact existing JSON archives
 
-Stop the viewer and receiver before migration. Choose a backup directory outside the archive, on the same filesystem.
+Existing JSON must be imported before the viewer can display it. Stop the viewer and receiver before migration. Choose a backup directory outside the archive, on the same filesystem.
 
 ```sh
 systemctl --user stop transcript-receiver.service
@@ -37,6 +37,10 @@ systemctl --user start transcript-receiver.service
 ```
 
 The command moves verified originals to the backup directory. Inspect the reported `retained` and `invalid` counts before removing any backup. Open the viewer again and select **Storage** to inspect archive usage.
+
+## Set the database budget
+
+Set `TRANSCRIPT_DATABASE_MAX_BYTES` for the receiver and viewer to change the default 4 GiB SQLite page budget. Writes fail when the budget is exhausted. Existing observations are retained. The budget excludes WAL files, backups, and attachment objects.
 
 ## Back up the archive
 

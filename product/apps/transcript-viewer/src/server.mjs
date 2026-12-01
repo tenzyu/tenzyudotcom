@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes} from '../../../packages/transcript-storage/src/attachments.mjs';
-import {getOrganization,setOrganization} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
 const html=await readFile(new URL('./viewer.html',import.meta.url),'utf8');
@@ -33,6 +33,7 @@ const inlineType=mime=>{
 const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
 
 export async function startViewer(directory,port=0){
+  await initializeArchive(directory);
   const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
   let current,tail=Promise.resolve(),cached=null,projectionTail=Promise.resolve(),uploadActive=false;
   const scanner=createArchiveScanner(directory),scans=new Map();
@@ -53,9 +54,9 @@ export async function startViewer(directory,port=0){
       const offset=reusable?cached.keys.length:0;
       cached=null;
       for(const {digest} of ordered.slice(offset)){
-        const archive=await loadArchive(index,digest);
+        const archive=await getObservation(index.root,digest,{preview:true});
         if(!archive)throw new Error('Archive changed');
-        projection.append({digest,snapshot:archive.snapshot});
+        projection.append({digest,snapshot:archive.snapshot,keys:archive.keys});
       }
       const body=JSON.stringify(projection.value());
       if(Buffer.byteLength(body)>128*1024*1024)throw new ProjectionLimit('Conversation exceeds merge budget');
@@ -102,6 +103,17 @@ export async function startViewer(directory,port=0){
         const index=await reconcile(query);
         return send(200,'application/json',JSON.stringify({groups:index.groups,invalidFiles:index.invalidFiles}));
       }
+      if(url.pathname==='/api/message'){
+        const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'';
+        if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message))return send(404,'text/plain','Not found');
+        const value=await getMessage(directory,digest,message);
+        return value?send(200,'application/json',JSON.stringify(value)):send(404,'text/plain','Not found');
+      }
+      if(url.pathname==='/api/message-search'){
+        const query=url.searchParams.get('q')??'';
+        if(query.length>256)return send(400,'text/plain','Query too long');
+        return send(200,'application/json',JSON.stringify(await searchMessageKeys(directory,query)));
+      }
       if(url.pathname==='/api/archive'){
         const digest=url.searchParams.get('id')??'';
         if(!/^[a-f0-9]{64}$/.test(digest))return send(404,'text/plain','Not found');
@@ -112,7 +124,7 @@ export async function startViewer(directory,port=0){
       if(['/api/attachment','/api/download-candidates','/api/adopt-attachment'].includes(url.pathname)){
         const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
         if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d+$/.test(part))return send(404,'text/plain','Not found');
-        const archive=await loadArchive(await reconcile(),digest);
+        const archive=await getObservation(directory,digest,{preview:true});
         const reference=archive&&attachmentReference(archive.snapshot,message,Number(part));
         if(url.pathname==='/api/download-candidates'){
           if(!reference)return send(404,'text/plain','Attachment reference not found');

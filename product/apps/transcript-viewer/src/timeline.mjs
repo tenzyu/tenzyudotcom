@@ -19,13 +19,13 @@ export function toolLabel(part){
   }
   return tool|| (part.kind==='tool-call'?'Tool call':'Tool result');
 }
-export function timelineRows(entries,{filter='all',query=''}={}){
+export function timelineRows(entries,{filter='all',query='',matches:matchedKeys=null}={}){
   const needle=query.trim().toLowerCase(),rows=[];
   let previousWasTool=false;
   for(const entry of entries){
     const m=entry.message,kind=eventKind(m);
     const matches=filter==='all'||filter===kind||filter==='files'&&m.parts.some(p=>p.kind==='file'||p.kind==='image')||filter==='reading'&&kind==='messages';
-    if(!matches||needle&&!JSON.stringify(m).toLowerCase().includes(needle)){if(kind!=='tools')previousWasTool=false;continue;}
+    if(!matches||needle&&!matchedKeys?.has(entry.key)&&!JSON.stringify(m).toLowerCase().includes(needle)){if(kind!=='tools')previousWasTool=false;continue;}
     if(kind==='tools'){
       const prev=rows.at(-1);
       if(previousWasTool&&prev?.kind==='tools')prev.entries.push(entry);

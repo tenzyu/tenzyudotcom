@@ -11,7 +11,7 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
     bytes+=Buffer.byteLength(value);
     if(bytes>maxBytes)throw new ProjectionLimit('Conversation exceeds merge budget');
   };
-  function append({snapshot,digest}){
+  function append({snapshot,digest,keys}){
     if(digests.has(digest))return;
     if(source&&stableJson(source)!==stableJson(snapshot.source))throw new Error('Conversation identity mismatch');
     source=snapshot.source;title=snapshot.title;
@@ -19,10 +19,10 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
     const local=new Map();
     const entity=messageId=>{
       if(local.has(messageId))return local.get(messageId);
-      const message=snapshot.messages[messageId],key=stableJson(message);
+      const message=snapshot.messages[messageId],key=keys?.[messageId]??stableJson(message);
       let found=entities.get(key);
       if(!found){
-        account(key);found={id:'e'+entities.size,message,observations:[]};
+        account(stableJson(message));found={id:'e'+entities.size,message,observations:[],...(keys?{key}: {})};
         entities.set(key,found);byId.set(found.id,message.providerId);
       }
       const observation={digest,messageId};

@@ -33,6 +33,13 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   assert.equal((await fetch(base+'/api/snapshot?id='+first.digest)).status,404);
   const merged=await (await fetch(base+'/api/conversation?provider=test&id=a')).json();
   assert.equal(merged.entities[0].message.parts[0].text,'日本語 <script>unsafe</script>');
+  const tool=snapshot('7','tool','Lazy tool');tool.messages.m0.parts=[{kind:'tool-result',text:JSON.stringify({tool:'fixture',text:'very large payload',omitted:false}),language:null,availability:'inline'}];
+  const savedTool=await writeObservation(dir,tool);
+  const preview=await (await fetch(base+'/api/conversation?provider=test&id=tool')).json();
+  assert.equal(preview.entities[0].message.parts[0].lazy,true);
+  assert.ok(!JSON.stringify(preview).includes('very large payload'));
+  assert.deepEqual(await (await fetch(base+'/api/message?id='+savedTool.digest+'&message=m0')).json(),tool.messages.m0);
+  assert.ok((await (await fetch(base+'/api/message-search?q=very%20large')).json()).includes(preview.entities[0].key));
   const update=snapshot('5','a','Updated');
   update.exportedAt='2026-02-01T00:00:00Z';
   update.messages.m0.parts[0].text='new text';
@@ -56,7 +63,7 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from([0,255,1]));
   assert.equal((await fetch(base+'/api/attachment?id='+record.digest+'&message=..%2Fsecret&part=1')).status,404);
   await writeObservation(dir,snapshot('2','b','new'));
-  assert.equal((await list()).groups.length,4);
+  assert.equal((await list()).groups.length,5);
   assert.equal((await fetch(base+'/api/archive?id=..%2Fetc%2Fpasswd')).status,404);
   assert.equal((await fetch(base+'/api/list',{headers:{origin:'https://example.invalid'}})).status,403);
   const hostStatus=await new Promise((resolve,reject)=>{

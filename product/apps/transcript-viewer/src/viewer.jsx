@@ -10,6 +10,7 @@ const api=async(url,options)=>{const res=await fetch(url,{cache:'no-store',...op
 const json=async(url,options)=>(await api(url,options)).json();
 const convURL=g=>'/api/conversation?'+new URLSearchParams({provider:g.source.provider,id:g.source.conversationId});
 const post=(url,value)=>json(url,{method:'POST',headers:{'Content-Type':'application/json','X-Transcript-Operation':'1'},body:JSON.stringify(value)});
+const messageURL=entry=>{const o=entry.observations.at(-1);return '/api/message?'+new URLSearchParams({id:o.digest,message:o.messageId});};
 const archiveURL=d=>'/api/archive?id='+encodeURIComponent(d);
 const originalURL=source=>source?.provider==='chatgpt'&&/^[0-9a-f-]{36}$/i.test(source.conversationId)?'https://chatgpt.com/c/'+source.conversationId:null;
 const pathKey=p=>JSON.stringify([p.digest,p.label]);
@@ -60,11 +61,16 @@ function Message({entry,source,inspect}){
   </section>;
 }
 function ToolEntry({entry,source,inspect,expanded}){
-  const [open,setOpen]=useState(expanded);
+  const [open,setOpen]=useState(expanded),[loaded,setLoaded]=useState(null),[error,setError]=useState('');
   useEffect(()=>setOpen(expanded),[expanded]);
+  const lazy=entry.message.parts.some(p=>p.lazy);
+  useEffect(()=>{if(!open||!lazy||loaded)return;let live=true;
+    json(messageURL(entry)).then(message=>{if(live){setLoaded(message);setError('');}},e=>{if(live)setError(e.message)});
+    return()=>{live=false};
+  },[open,lazy,loaded,entry]);
   const p=entry.message.parts.find(p=>p.kind==='tool-call'||p.kind==='tool-result'),data=p&&partData(p);
   return <div className="tool-entry"><button className="tool-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<Code2 size={15}/><span className="tool-name">{p?toolLabel(p):'Tool event'}</span><span className="tool-type">{p?.kind==='tool-call'?'Input':'Result'}</span>{(data?.omitted||p?.availability!=='inline')&&<span className="warning">Partial</span>}<time>{date(entry.message.createdAt)}</time></button>
-  {open&&<div className="tool-detail"><Parts entry={entry} source={source} inspect={inspect}/><IconButton icon={Braces} label="Tool event JSON" onClick={()=>inspect('Tool event',entry)}>JSON</IconButton></div>}</div>;
+  {open&&<div className="tool-detail">{lazy&&!loaded?<p role="status">{error||'Loading tool payload…'}</p>:<><Parts entry={loaded?{...entry,message:loaded}:entry} source={source} inspect={inspect}/><IconButton icon={Braces} label="Tool event JSON" onClick={()=>inspect('Tool event',loaded?{...entry,message:loaded}:entry)}>JSON</IconButton></>}</div>}</div>;
 }
 function WorkGroup({row,source,inspect,expanded}){
   const [open,setOpen]=useState(expanded),[limit,setLimit]=useState(50);
@@ -132,7 +138,12 @@ function App(){
   const data=model?.key===selected?model.data:null;
   const chosen=data?.paths.find(p=>pathKey(p)===path);
   const entries=useMemo(()=>{if(!data)return [];const lookup=new Map(data.entities.map(e=>[e.id,e]));return (chosen?.ids??data.active).map(id=>lookup.get(id)).filter(Boolean)},[data,chosen]);
-  const rows=useMemo(()=>timelineRows(entries,{filter,query:find}),[entries,filter,find]);
+  const [threadMatches,setThreadMatches]=useState(null),threadQuery=useDebounce(find.trim());
+  useEffect(()=>{let live=true;if(!threadQuery){setThreadMatches(null);return;}
+    json('/api/message-search?q='+encodeURIComponent(threadQuery)).then(keys=>{if(live)setThreadMatches({query:threadQuery,keys:new Set(keys)});},e=>{if(live)setError(e.message)});
+    return()=>{live=false};
+  },[threadQuery,signature]);
+  const rows=useMemo(()=>timelineRows(entries,{filter,query:find,matches:threadMatches?.query===find.trim()?threadMatches.keys:null}),[entries,filter,find,threadMatches]);
   const visible=rows.slice(Math.max(0,rows.length-limit));
   useLayoutEffect(()=>{const el=viewport.current;if(!el)return;if(prepend.current!=null){el.scrollTop=el.scrollHeight-prepend.current.height+prepend.current.top;prepend.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[rows,limit,selected]);
   const displayed=groups.filter(g=>{

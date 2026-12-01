@@ -1,11 +1,12 @@
 import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
-import {writeObservation} from '../../../packages/transcript-storage/src/index.mjs';
+import {writeObservation,initializeArchive} from '../../../packages/transcript-storage/src/index.mjs';
 import {parseSnapshot} from '../../../packages/transcript-core/src/index.mjs';
 
 const MAX=32*1024*1024;
 export async function startReceiver({directory,token,port=17383}){
   if(!/^[a-f0-9]{64}$/.test(token))throw new Error('Invalid receiver token');
+  await initializeArchive(directory);
   const expected=Buffer.from('Bearer '+token);
   const server=createServer(async(req,res)=>{
     function send(code,value){
