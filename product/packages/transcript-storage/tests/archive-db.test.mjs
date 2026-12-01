@@ -64,7 +64,7 @@ test('persistent substring index includes Japanese, punctuation and short terms;
 });
 test('shared chunks do not duplicate unchanged observation prefixes',async t=>{
   const root=await mkdtemp(join(tmpdir(),'archive-chunks-'));t.after(()=>rm(root,{recursive:true,force:true}));
-  const s=snapshot();for(let i=2;i<260;i++){s.messages['m'+i]={...s.messages.m0,providerId:String(i)};s.activePath.push('m'+i);}
+  const s=snapshot();for(let i=2;i<260;i++){s.messages['m'+i]={...structuredClone(s.messages.m0),providerId:String(i)};s.activePath.push('m'+i);}
   await writeObservation(root,s);
   const changed=structuredClone(s);changed.messages.m259.parts[0].text='new';await writeObservation(root,changed);
   const db=await openStore(root);try{assert.equal(db.prepare('SELECT count(*) AS n FROM chunks').get().n,7);}finally{db.close();}

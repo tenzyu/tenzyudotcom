@@ -27,7 +27,7 @@ Use Node.js 22.13 or later, Bun, a userscript manager, and a Linux systemd user 
 
 ## Update
 
-Rebuild the userscript and replace the installed script when browser code changes. Keep the existing script identity and pairing. Restart the receiver after server code changes.
+Rebuild the userscript and replace the installed script when browser code changes. Remove the previous temporary Firefox extension if installed. Keep the existing script identity and pairing. Restart the receiver after server code changes.
 
 ```sh
 systemctl --user restart transcript-receiver.service
@@ -44,7 +44,7 @@ systemctl --user status transcript-receiver.service
 journalctl --user -u transcript-receiver.service -n 50 --no-pager
 ```
 
-Use **Transcript archive status** to inspect capture, pending snapshots, and delivery. Select **Retry pending snapshots** after restoring the receiver. Do not remove the userscript while snapshots are pending.
+Use **Transcript archive status** to inspect capture, pending snapshots, and delivery. If no ordinary conversation response has been observed, reopen the conversation after generation finishes. Select **Retry pending snapshots** after restoring the receiver. Do not remove the userscript while snapshots are pending.
 
 ## Verify
 

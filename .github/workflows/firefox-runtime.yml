@@ -15,14 +15,18 @@ concurrency:
   group: firefox-runtime-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  firefox-extension:
+  userscript:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, chromium]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: firefox --version && geckodriver --version && node --version
+      - run: node --version
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -32,6 +36,8 @@ jobs:
       - run: bun product/apps/transcript-exporter/scripts/build.mjs
       - run: node --test product/apps/transcript-exporter/tests/*.test.mjs
       - run: python3 product/apps/transcript-exporter/tests/firefox-runtime.py
+        env:
+          TRANSCRIPT_BROWSER: ${{ matrix.browser }}
   firefox-viewer:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

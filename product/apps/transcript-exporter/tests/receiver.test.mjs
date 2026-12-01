@@ -4,10 +4,8 @@ import {mkdtemp,rm,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startReceiver} from '../native/receiver.mjs';
-import {visibleSnapshot} from '../src/capture.mjs';
 import {scanArchive} from '../../../packages/transcript-storage/src/index.mjs';
-const snapshot=visibleSnapshot({id:'s',conversationId:'c',title:'Fixture',exportedAt:'2026-01-01T00:00:00Z',
-  rows:[{id:'m',role:'user',parts:[{kind:'markdown',text:'first',language:null,availability:'inline'}]}]});
+const snapshot={schemaVersion:1,id:'s',source:{provider:'chatgpt',conversationId:'c'},title:'Fixture',createdAt:null,updatedAt:null,exportedAt:'2026-01-01T00:00:00Z',capture:{method:'observed-network',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'observed-complete',revisions:'not-loaded',assets:'unavailable'},messages:{m0:{providerId:'m',role:'user',createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text:'first',language:null,availability:'inline'}]}},activePath:['m0'],revisions:[]};
 test('loopback receiver authorizes, durably stores versions, and deduplicates concurrent deliveries',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'transcript-receiver-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const token='a'.repeat(64),server=await startReceiver({directory:dir,token,port:0});
