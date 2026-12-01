@@ -78,7 +78,7 @@ def main():
             ingest(fixture())
             until(lambda:js("return document.querySelector('.markdown strong')?.textContent==='Fixture answer'"),"rendered answer")
             assert js("return !document.querySelector('.date-label')")
-            assert js("return document.querySelector('.topbar').getBoundingClientRect().height + document.querySelector('.organization').getBoundingClientRect().height + document.querySelector('.toolbar').getBoundingClientRect().height <= 108")
+            assert js("return document.querySelector('.topbar').getBoundingClientRect().height + document.querySelector('.toolbar').getBoundingClientRect().height <= 80")
             assert js("return document.querySelector('.top-actions button[data-slot=button]') !== null")
             assert js("const e=document.querySelector('.activity-preview');return getComputedStyle(e).textOverflow==='ellipsis' && e.scrollWidth>e.clientWidth")
             assert js("return document.querySelector('.activity-toggle').getAttribute('aria-expanded')==='false'")
@@ -88,7 +88,8 @@ def main():
             assert js("return document.querySelector('.activity-toggle').getAttribute('aria-expanded')==='false'")
             assert js("const t=document.querySelector('[data-event-icon=tools]'),a=document.querySelector('[data-event-icon=activity]');return !!t && !!a && t.getAttribute('class')!==a.getAttribute('class')")
             assert js("return document.querySelector('.file-actions a[aria-label=\"Open original conversation\"]').href") == "https://chatgpt.com/c/"+CID
-            js("document.querySelector('.organization summary').click()")
+            js("document.querySelector('.organize-trigger').click()")
+            until(lambda:js("return !!document.querySelector('.organization form')"),"organization popover opened")
             for selector,value in [(".organization input[placeholder='Project or collection']","Engineering/splitcast/Capture"),(".organization input[placeholder='research, active, engineering']","viewer, archive")]:
                 element=request("POST",session+"/element",{"using":"css selector","value":selector})
                 eid=element["element-6066-11e4-a52e-4f735466cecf"]
@@ -99,7 +100,8 @@ def main():
             assert js("return !!document.querySelector('[data-group-path=\"Engineering\"] [data-group-path=\"Engineering/splitcast\"] [data-group-path=\"Engineering/splitcast/Capture\"]')")
             js("document.querySelector('[aria-label=\"Add to favorites\"]').click()")
             until(lambda:js("return document.querySelector('.favorites .thread')?.textContent.includes('Fixture thread')"),"favorite added")
-            js("document.querySelector('.organization summary').click()")
+            js("document.querySelector('.organize-trigger').click()")
+            until(lambda:js("return !!document.querySelector('.organization form')"),"organization popover reopened")
             def edit(selector,value):
                 element=request("POST",session+"/element",{"using":"css selector","value":selector})
                 eid=element["element-6066-11e4-a52e-4f735466cecf"]
@@ -111,7 +113,7 @@ def main():
             until(lambda:js("return document.querySelector('.tag-suggestions button')?.textContent==='viewer'"),"tag completion")
             js("document.querySelector('.tag-suggestions button').click()")
             until(lambda:js("return document.querySelector('.organization input[list=existing-tags]').value==='archive, viewer, '"),"tag completion selected")
-            js("document.querySelector('.organization summary').click()")
+            js("document.querySelector('.organize-trigger').click()")
             assert js("return document.querySelector('[aria-label=\"Remove from favorites\"]').getAttribute('aria-pressed')==='true'")
             js("const f=document.querySelector('[aria-label=\"Filter by group\"]');f.value='group:Engineering';f.dispatchEvent(new Event('change',{bubbles:true}))")
             until(lambda:js("return !!document.querySelector('[data-group-path=\"Engineering/splitcast/Capture\"] .thread')"),"parent group filter")
@@ -147,6 +149,7 @@ def main():
             until(lambda:js("return !!document.querySelector('.live-list .thread')"),"live conversation available")
             js("document.querySelector('.live-heading').click()")
             until(lambda:js("return document.querySelector('.live-heading').getAttribute('aria-expanded')==='false'"),"live list collapsed")
+            assert js("return !document.querySelector('.live-content .thread') || document.querySelector('.live-content').getBoundingClientRect().height===0")
             js("document.querySelector('.live-heading').click()")
             until(lambda:js("return document.querySelector('.live-heading').getAttribute('aria-expanded')==='true'"),"live list expanded")
             js("document.querySelector('.live-list .thread').click()")
