@@ -7,6 +7,7 @@ on:
       - 'product/apps/transcript-viewer/**'
       - 'bun.lock'
       - 'product/packages/transcript-*/**'
+      - 'product/packages/ui/**'
       - '.github/workflows/firefox-runtime.yml'
   workflow_dispatch:
 permissions:
@@ -52,6 +53,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      - run: bun nx run ui:build
       - run: node --test product/packages/transcript-storage/tests/*.test.mjs product/apps/transcript-viewer/tests/*.test.mjs
       - run: node product/apps/transcript-viewer/tests/archive-benchmark.mjs
       - run: python3 product/apps/transcript-viewer/tests/firefox-runtime.py

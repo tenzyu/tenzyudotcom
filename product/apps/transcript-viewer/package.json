@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
+    "@tenzyu/ui": "workspace:*",
     "lucide-react": "catalog:",
     "mdast-util-to-hast": "13.2.2",
     "react": "catalog:",

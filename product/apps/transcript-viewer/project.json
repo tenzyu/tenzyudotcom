@@ -7,11 +7,13 @@
     "runtime:server"
   ],
   "implicitDependencies": [
-    "transcript-storage"
+    "transcript-storage",
+    "ui"
   ],
   "targets": {
     "test": {
       "executor": "nx:run-commands",
+      "dependsOn": ["ui:build"],
       "options": {
         "command": "node --test product/apps/transcript-viewer/tests/*.test.mjs"
       }

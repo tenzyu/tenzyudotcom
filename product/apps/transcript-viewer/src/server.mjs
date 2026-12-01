@@ -1,10 +1,10 @@
 import {createServer} from 'node:http';
 import {Worker} from 'node:worker_threads';
-import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {readFile,mkdtemp,rm,readdir} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
@@ -35,11 +35,19 @@ const inlineType=mime=>{
   return ['image/png','image/jpeg','image/webp','image/gif','video/mp4','video/webm','audio/mpeg','audio/ogg','audio/wav'].includes(mime)?mime:null;
 };
 const css=await readFile(new URL('./viewer.css',import.meta.url),'utf8');
+async function designSystem(){
+  const url=import.meta.resolve('@tenzyu/ui/styles.css'),root=dirname(fileURLToPath(url));
+  const stylesheet=await readFile(fileURLToPath(url),'utf8');
+  const fonts=new Map();
+  for(const name of await readdir(join(root,'assets'))){if(/^[A-Za-z0-9_.-]+\.woff2$/.test(name))fonts.set('/assets/'+name,join(root,'assets',name));}
+  return {stylesheet,fonts};
+}
+let sharedDesign;
 
 export async function startViewer(directory,port=0,{progress}={}){
   await initializeArchive(directory,{progress});
   progress?.('Preparing viewer…');
-  const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
+  const [js,design]=await Promise.all([bundled??=bundle().catch(error=>{bundled=null;throw error;}),sharedDesign??=designSystem().catch(error=>{sharedDesign=null;throw error;})]);
   let current,tail=Promise.resolve(),cached=null,projectionTail=Promise.resolve(),uploadActive=false;
   const scanner=createArchiveScanner(directory),scans=new Map(),broker=createLiveBroker(directory);
   const reconcile=(query='')=>{
@@ -75,7 +83,7 @@ export async function startViewer(directory,port=0,{progress}={}){
     const host='127.0.0.1:'+server.address().port;
     const send=(code,type,data,extra={})=>{
       res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
-        'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer',...extra});
       res.end(data);
     };
@@ -101,6 +109,8 @@ export async function startViewer(directory,port=0,{progress}={}){
       if(url.pathname==='/')return send(200,'text/html; charset=utf-8',html);
       if(url.pathname==='/viewer.js')return send(200,'text/javascript; charset=utf-8',js);
       if(url.pathname==='/viewer.css')return send(200,'text/css; charset=utf-8',css);
+      if(url.pathname==='/design-system.css')return send(200,'text/css; charset=utf-8',design.stylesheet);
+      if(design.fonts.has(url.pathname))return send(200,'font/woff2',await readFile(design.fonts.get(url.pathname)));
       if(url.pathname==='/api/events'&&req.method==='GET')return broker.subscribe(res);
       if(url.pathname==='/api/search-status')return send(200,'application/json',JSON.stringify({pending:await searchIndexStatus(directory)}));
       if(url.pathname==='/api/storage')return send(200,'application/json',JSON.stringify(await archiveUsage(directory)));

@@ -39,6 +39,7 @@ def fixture(updated=False):
     for i,m in enumerate(rows):
         m["providerId"] = str(i)
         messages["m"+str(i)] = m
+    activity=msg("assistant",part("commentary","Activity preview "+("long activity text "*30)+"FULL ACTIVITY END"));activity["providerId"]="90";messages["m90"]=activity
     return dict(schemaVersion=1,id="updated" if updated else "first",source=dict(provider="chatgpt",conversationId=CID),title="Fixture thread",createdAt=TIME,updatedAt="2026-01-02T00:00:00.000Z" if updated else TIME,exportedAt="2026-01-02T00:00:00.000Z" if updated else TIME,capture=dict(method="observed-network",freshness="unverified",rawRecordCount=len(rows)),coverage=dict(activePath="observed-complete",revisions="not-loaded",assets="unavailable"),messages=messages,activePath=list(messages),revisions=[])
 
 def main():
@@ -76,6 +77,16 @@ def main():
             until(lambda:js("return !!document.querySelector('.sidebar') && document.querySelector('.empty h2')?.textContent==='Select a conversation'"),"empty archive startup")
             ingest(fixture())
             until(lambda:js("return document.querySelector('.markdown strong')?.textContent==='Fixture answer'"),"rendered answer")
+            assert js("return !document.querySelector('.date-label')")
+            assert js("return document.querySelector('.topbar').getBoundingClientRect().height + document.querySelector('.organization').getBoundingClientRect().height + document.querySelector('.toolbar').getBoundingClientRect().height <= 108")
+            assert js("return document.querySelector('.top-actions button[data-slot=button]') !== null")
+            assert js("const e=document.querySelector('.activity-preview');return getComputedStyle(e).textOverflow==='ellipsis' && e.scrollWidth>e.clientWidth")
+            assert js("return document.querySelector('.activity-toggle').getAttribute('aria-expanded')==='false'")
+            js("document.querySelector('.activity-toggle').click()")
+            until(lambda:js("return document.querySelector('.activity-content .markdown')?.textContent.includes('FULL ACTIVITY END')"),"activity expanded")
+            js("document.querySelector('.activity-toggle').click()")
+            assert js("return document.querySelector('.activity-toggle').getAttribute('aria-expanded')==='false'")
+            assert js("return document.querySelector('.work-toggle svg.lucide-code-2, .work-toggle svg.lucide-code-xml') !== null || document.querySelector('.work-toggle svg').outerHTML !== document.querySelector('.activity-toggle svg:nth-child(2)').outerHTML")
             assert js("return document.querySelector('.file-actions a[aria-label=\"Open original conversation\"]').href") == "https://chatgpt.com/c/"+CID
             js("document.querySelector('.organization summary').click()")
             for selector,value in [(".organization input[placeholder='Project or collection']","Engineering/splitcast/Capture"),(".organization input[placeholder='research, active, engineering']","viewer, archive")]:
@@ -134,6 +145,10 @@ def main():
                 subprocess.run(["node","--input-type=module","-e","import {putLiveFrame} from './product/packages/transcript-storage/src/live.mjs'; await putLiveFrame(process.argv[1],JSON.parse(process.argv[2]));",str(tmp),json.dumps(data)],cwd=ROOT.parents[2],check=True,timeout=30)
             live(frame)
             until(lambda:js("return !!document.querySelector('.live-list .thread')"),"live conversation available")
+            js("document.querySelector('.live-heading').click()")
+            until(lambda:js("return document.querySelector('.live-heading').getAttribute('aria-expanded')==='false'"),"live list collapsed")
+            js("document.querySelector('.live-heading').click()")
+            until(lambda:js("return document.querySelector('.live-heading').getAttribute('aria-expanded')==='true'"),"live list expanded")
             js("document.querySelector('.live-list .thread').click()")
             until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('Streaming preview')"),"live preview received")
             assert js("return !!document.querySelector('.timeline') && document.body.textContent.includes('Fixture answer')")

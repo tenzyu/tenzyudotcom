@@ -8,6 +8,7 @@ Use Node.js 22.13 or later and Bun. Run from the repository root.
 
 ```sh
 bun install --frozen-lockfile
+bun nx run ui:build
 node product/apps/transcript-viewer/src/cli.mjs ~/Transcripts
 ```
 
@@ -28,6 +29,10 @@ The userscript captures individually matched rendered blocks from the open sourc
 ## Rich content
 
 Archived rich layouts and resolved static diagrams render locally. Diagrams with unresolved geometry are not rendered as partial figures. Interactive controls and unavailable media are shown as read-only representations; open the source conversation for the original interaction.
+
+## Browse conversations
+
+The sidebar uses compact rows with individual timestamps. Collapse **Live conversations** to prioritize saved conversations. Activity entries show a single truncated line; click to expand the full content. Tools and activity have distinct icons. The viewer uses the shared `@tenzyu/ui` components and compiled stylesheet; build `ui` after updating its source.
 
 ## Organize conversations
 
