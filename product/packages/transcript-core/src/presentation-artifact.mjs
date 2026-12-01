@@ -1,7 +1,7 @@
 import {normalizeAnchor} from './rich-source.mjs';
 export const ARTIFACT_MAX_BYTES=512*1024,ARTIFACT_MAX_NODES=3000;
 export const HTML=new Set('div span p section strong em b i small code pre ul ol li dl dt dd table thead tbody tfoot tr th td blockquote h1 h2 h3 h4 h5 h6 hr br figure figcaption'.split(' '));
-export const SVG=new Set('svg g rect circle ellipse line polyline polygon path text tspan defs linearGradient radialGradient stop clipPath mask pattern symbol use title desc'.split(' '));
+export const SVG=new Set('svg g rect circle ellipse line polyline polygon path text tspan defs linearGradient radialGradient stop clipPath mask pattern symbol title desc'.split(' '));
 export const SVG_NS='http://www.w3.org/2000/svg';
 export const ATTR=new Set('id viewBox preserveAspectRatio width height x y x1 y1 x2 y2 cx cy r rx ry d points transform fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset opacity font-family font-size font-weight font-style text-anchor dominant-baseline alignment-baseline letter-spacing textLength lengthAdjust offset stop-color stop-opacity gradientUnits gradientTransform spreadMethod clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform vector-effect href'.split(' '));
 const idPattern=/^[A-Za-z0-9_.:-]{1,128}$/;

@@ -158,8 +158,28 @@ def main():
             until(lambda:js("return document.querySelector('.presentation-artifact')?.textContent.includes('README.md')"),"stored presentation replay")
             assert js("return !document.querySelector('.timeline').textContent.includes('{#each') && document.querySelector('.timeline').textContent.split('README.md').length===2")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
+            # Store a response without a provider assistant identity; the user
+            # observation is already committed. No source reload is involved.
+            updated["id"]="unbound-turn"
+            updated["exportedAt"]="2026-01-05T00:00:00.000Z"
+            updated["updatedAt"]=updated["exportedAt"]
+            user=msg("user",part("markdown","test5"));user["providerId"]="9"
+            updated["messages"]["m9"]=user;updated["activePath"].append("m9")
+            subprocess.run(["node","--input-type=module","-e",
+                "import {writeObservation} from './product/packages/transcript-storage/src/index.mjs';import {putRenderedEvidence} from './product/packages/transcript-storage/src/rendered-evidence.mjs';const {digest}=await writeObservation(process.argv[1],JSON.parse(process.argv[2]));const r=await putRenderedEvidence(process.argv[1],{digest,messageId:'m9',rendered:'test5\\n\\ntest5 正常受信。'});if(!r.saved)throw Error('Not saved');",
+                str(tmp),json.dumps(updated)],cwd=ROOT.parents[2],check=True,timeout=30)
+            until(lambda:js("return document.querySelector('.unbound-tail')?.textContent.includes('Saved evidence') && document.querySelector('.unbound-tail').textContent.includes('test5 正常受信。')"),"durable response without source reload")
             request("POST",session+"/url",{"url":url})
             until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"organization persisted")
+            until(lambda:js("return document.querySelector('.unbound-tail')?.textContent.includes('test5 正常受信。')"),"rendered evidence survived viewer reload")
+            updated["id"]="bound-turn"
+            updated["exportedAt"]="2026-01-06T00:00:00.000Z"
+            updated["updatedAt"]=updated["exportedAt"]
+            assistant=msg("assistant",part("markdown","test5 正常受信。"));assistant["providerId"]="10"
+            updated["messages"]["m10"]=assistant;updated["activePath"].append("m10")
+            ingest(updated)
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('test5 正常受信。') && !document.querySelector('.unbound-tail')"),"canonical response replaces rendered evidence")
+            assert js("return document.querySelector('.timeline').textContent.split('test5 正常受信。').length===2")
             until(lambda:js("return document.querySelector('.sidebar').getBoundingClientRect().width")>old,"sidebar width persisted")
             until(lambda:js("return document.querySelector('.presentation-artifact')?.textContent.includes('README.md')"),"presentation persisted")
             print(json.dumps({"organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))

@@ -16,7 +16,7 @@ export function captureArtifact(element,anchors){
     if(n.nodeType!==1)return null;
     const tag=n.localName,inside=svg||n.namespaceURI===SVG_NS,cs=win.getComputedStyle(n);
     if(inside){
-      if(!SVG.has(tag)||tag==='use')throw Error('Unsupported SVG element');
+      if(!SVG.has(tag))throw Error('Unsupported SVG element');
       if(!visible(n,cs))return null;
       const attrs={};
       for(const key of ATTR){
