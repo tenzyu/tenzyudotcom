@@ -23,3 +23,9 @@ test('stale GET, unrelated history and historical paths cannot extend current vi
   assert.equal(reconcileLive(old,frame([{id:'3',role:'assistant',text:'new'}]),{allow:false}).pending,0);
   assert.equal(reconcileLive(old,frame([{id:'3',role:'assistant',text:'other branch'}]),{known:[...old,e('3','assistant','other branch')]}).pending,0);
 });
+
+test('anonymous tail preserves original paragraph boundaries and repeated anchors fail closed',()=>{
+  const f=frame([],'observed-network','test3\n\ntest3 正常受信。\n\ntest4\n\nresponse line 1\nline 2');
+  assert.equal(reconcileLive(old,f).tail,'test4\n\nresponse line 1\nline 2');
+  assert.equal(reconcileLive(old,frame([],'observed-network','prefix-test3 test3 正常受信。 extra')).tail,'');
+});

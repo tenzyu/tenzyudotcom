@@ -104,7 +104,7 @@ def main():
             eid=element["element-6066-11e4-a52e-4f735466cecf"]
             request("POST",session+"/element/"+eid+"/value",{"text":str(sample)})
             until(lambda:js("return document.querySelector('.file-status')?.textContent.includes('Archived.')"),"attachment archive")
-            frame=dict(session="00000000-0000-4000-8000-000000000001",sequence=1,conversationId=CID,title="Fixture thread",generating=True,rows=[dict(id="00000000-0000-4000-8000-000000000002",role="assistant",text="Streaming preview")])
+            frame=dict(session="00000000-0000-4000-8000-000000000001",sequence=1,conversationId=CID,title="Fixture thread",generating=True,source="observed-stream",rows=[dict(id="00000000-0000-4000-8000-000000000002",role="assistant",text="Streaming preview")])
             def live(data):
                 subprocess.run(["node","--input-type=module","-e","import {putLiveFrame} from './product/packages/transcript-storage/src/live.mjs'; await putLiveFrame(process.argv[1],JSON.parse(process.argv[2]));",str(tmp),json.dumps(data)],cwd=ROOT.parents[2],check=True,timeout=30)
             live(frame)
@@ -127,6 +127,29 @@ def main():
             until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('New observed message') && !document.querySelector('.timeline').textContent.includes('Live · not archived')"),"durable handoff")
             assert js("return document.querySelector('.timeline').textContent.split('New observed message').length===2")
             assert js("return !document.querySelector('.live-preview') && !document.querySelector('.live-surface')")
+            # An anonymous rendered tail extends only an aligned archive suffix.
+            updated["id"]="anchor"
+            updated["exportedAt"]="2026-01-03T00:00:00.000Z"
+            updated["updatedAt"]=updated["exportedAt"]
+            for i,role,text in [(5,"user","test3"),(6,"assistant","test3 正常受信。")]:
+                m=msg(role,part("markdown",text));m["providerId"]=str(i);updated["messages"]["m"+str(i)]=m;updated["activePath"].append("m"+str(i))
+            ingest(updated)
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('test3 正常受信。')"),"anchor committed")
+            frame["sequence"]=4
+            frame["rows"]=[]
+            frame["source"]="observed-network"
+            frame["renderedTail"]={"text":"test3\n\ntest3 正常受信。\n\ntest4\n\ntest4 正常受信。","truncated":False}
+            live(frame)
+            until(lambda:js("return document.querySelector('.unbound-tail')?.textContent.includes('test4 正常受信。')"),"anonymous aligned tail")
+            updated["id"]="handoff"
+            updated["exportedAt"]="2026-01-04T00:00:00.000Z"
+            updated["updatedAt"]=updated["exportedAt"]
+            for i,role,text in [(7,"user","test4"),(8,"assistant","test4 正常受信。")]:
+                m=msg(role,part("markdown",text));m["providerId"]=str(i);updated["messages"]["m"+str(i)]=m;updated["activePath"].append("m"+str(i))
+            ingest(updated)
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('test4 正常受信。') && !document.querySelector('.unbound-tail')"),"anonymous tail handoff")
+            assert js("return document.querySelector('.timeline').textContent.split('test4 正常受信。').length===2")
+            assert js("return !!document.querySelector('.filter-tabs')")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
             request("POST",session+"/url",{"url":url})
             until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"organization persisted")
