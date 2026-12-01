@@ -76,11 +76,16 @@ export function createStreamReducer(conversationId){
 export async function readConversationStream(response,conversationId,emit,report=()=>{}){
   const reader=response.body?.getReader();if(!reader)return;
   const reducer=createStreamReducer(conversationId),decoder=new TextDecoder('utf-8',{fatal:true}),shapes=new Set();
-  let pending='',data=[],size=0,last=0,finished=false;
+  let pending='',data=[],size=0,last=0,finished=false,timer=null;
   function publish(force=false){
-    const now=Date.now();const v=reducer.view();if(!v.confirmed||v.invalid||!force&&!v.rows.length)return;
-    if(!force&&now-last<150)return;last=now;
-    emit({...v,completed:force?v.completed:[]});
+    if(force&&timer!==null){clearTimeout(timer);timer=null;}
+    const now=Date.now(),v=reducer.view();if(!v.confirmed||v.invalid||!force&&!v.rows.length)return;
+    if(!force&&now-last<150){
+      if(timer===null)timer=setTimeout(()=>{timer=null;publish();},150-(now-last));
+      return;
+    }
+    if(timer!==null){clearTimeout(timer);timer=null;}
+    last=now;emit({...v,completed:force?v.completed:[]});
   }
   function line(raw){
     const s=raw.endsWith('\r')?raw.slice(0,-1):raw;
@@ -103,6 +108,7 @@ export async function readConversationStream(response,conversationId,emit,report
     }
     if(!finished){pending+=decoder.decode();if(pending)line(pending);line('');}
   }finally{
+    if(timer!==null)clearTimeout(timer);
     if(!finished){const v=reducer.view();if(v.confirmed&&!v.invalid)emit({...v,ended:true,interrupted:true,completed:[]});}
     report([...shapes]);void reader.cancel().catch(()=>{});
   }
