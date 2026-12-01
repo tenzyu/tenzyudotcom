@@ -108,7 +108,10 @@ def main():
             def live(data):
                 subprocess.run(["node","--input-type=module","-e","import {putLiveFrame} from './product/packages/transcript-storage/src/live.mjs'; await putLiveFrame(process.argv[1],JSON.parse(process.argv[2]));",str(tmp),json.dumps(data)],cwd=ROOT.parents[2],check=True,timeout=30)
             live(frame)
+            until(lambda:js("return !!document.querySelector('.live-list .thread')"),"live conversation available")
+            js("document.querySelector('.live-list .thread').click()")
             until(lambda:js("return document.querySelector('.live-preview')?.textContent.includes('Streaming preview')"),"live preview received")
+            assert js("return !document.querySelector('.timeline')")
             frame["sequence"]=2
             frame["rows"][0]["text"]="Streaming preview updated"
             live(frame)
@@ -117,8 +120,11 @@ def main():
             frame["surface"]={"version":1,"truncated":False,"nodes":[["div",{},{"display":"grid","grid-template-columns":"1fr 1fr"},[["strong",{}, {},["README.md"]],["span",{}, {},["Resolved presentation"]],["svg",{"viewBox":"0 0 100 40"},{},[["rect",{"x":"20","width":"60","height":"30","fill":"red"},{},[]],["text",{"x":"30","y":"20"},{},["Graph"]]]]]]]}
             live(frame)
             until(lambda:js("return document.querySelector('.live-surface')?.textContent.includes('Resolved presentation') && document.querySelector('.live-surface svg rect')?.getAttribute('x')==='20'"),"materialized presentation replay")
+            assert js("return !document.querySelector('.timeline')")
             ingest(fixture(True))
-            until(lambda:js("return document.body.textContent.includes('New observed message')"),"live update")
+            js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Open archived conversation').click()")
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('New observed message')"),"archive update")
+            assert js("return !document.querySelector('.live-preview')")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
             request("POST",session+"/url",{"url":url})
             until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"organization persisted")
