@@ -31,7 +31,7 @@ def fixture(updated=False):
         msg("user",part("markdown","Fixture prompt"),part("file",json.dumps(dict(id="file-test",name="sample.bin",mime="application/octet-stream",size=3)),"reference-only")),
         msg("assistant",part("tool-call",json.dumps(dict(tool="api_tool.call_tool",contentType="code",text=json.dumps(dict(path="/GitHub/link_fixture/fetch_file")),omitted=False)))),
         msg("tool",part("tool-result",json.dumps(dict(tool="api_tool.call_tool",contentType="code",text="Fixture result",omitted=False)))),
-        msg("assistant",part("markdown","**Fixture answer**\n\n| Name | Value |\n| --- | --- |\n| Test | Pass |"))
+        msg("assistant",part("markdown","**Fixture answer**\n\n| Name | Value |\n| --- | --- |\n| Test | Pass |\n\n<card><text>README.md</text><text>RESUME.md</text><text>design-contract.md</text>{#each [] as v}<row><text>{v.f}</text></row>{/each}</card>"))
     ]
     if updated:
         rows.append(msg("assistant",part("markdown","New observed message")))
@@ -150,10 +150,18 @@ def main():
             until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('test4 正常受信。') && !document.querySelector('.unbound-tail')"),"anonymous tail handoff")
             assert js("return document.querySelector('.timeline').textContent.split('test4 正常受信。').length===2")
             assert js("return !!document.querySelector('.filter-tabs')")
+            # Persist a rendered block against the exact source part. It must
+            # replace the unresolved source and survive a viewer page reload.
+            subprocess.run(["node","--input-type=module","-e",
+                "import {writeObservation} from './product/packages/transcript-storage/src/index.mjs';import {presentationContext,storePresentation} from './product/packages/transcript-storage/src/presentation-store.mjs';const s=JSON.parse(process.argv[2]),d=process.argv[1];const {digest}=await writeObservation(d,s);const refs=await presentationContext(d,digest,'m3',0);await storePresentation(d,refs[0].reference,{version:1,node:['section',{},[['strong',{},['README.md']],['div',{},['RESUME.md']],['div',{},['design-contract.md']]]]});",
+                str(tmp),json.dumps(updated)],cwd=ROOT.parents[2],check=True,timeout=30)
+            until(lambda:js("return document.querySelector('.presentation-artifact')?.textContent.includes('README.md')"),"stored presentation replay")
+            assert js("return !document.querySelector('.timeline').textContent.includes('{#each') && document.querySelector('.timeline').textContent.split('README.md').length===2")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
             request("POST",session+"/url",{"url":url})
             until(lambda:js("return document.querySelector('.conversation-group summary')?.textContent.includes('Engineering')"),"organization persisted")
             until(lambda:js("return document.querySelector('.sidebar').getBoundingClientRect().width")>old,"sidebar width persisted")
+            until(lambda:js("return document.querySelector('.presentation-artifact')?.textContent.includes('README.md')"),"presentation persisted")
             print(json.dumps({"organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
         finally:
             if session:

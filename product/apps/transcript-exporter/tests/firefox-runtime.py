@@ -20,6 +20,8 @@ BODY = json.dumps({"conversation_id":CID,"title":"Fixture","current_node":MID,
     ensure_ascii=False).encode()
 ROOT_PAGE=json.loads(BODY)
 ROOT_PAGE["page_info"]["has_previous_page"]=True
+ARTIFACT_SOURCE='''<card><row><text>**revision-8-display-primary/**</text></row>{#each [{f:"README.md"},{f:"RESUME.md"}] as v}<row><text>{v.f}</text></row>{/each}<row><text>evidence/</text><caption>Raw recording evidence</caption></row><row><text>probe/</text><caption>Capture probe fixtures</caption></row></card>\n\n<svg viewBox="0 0 200 90"><text x={position} y={20}>Splitcast Zero / R8</text><text x={20} y={45}>Display-primary Capture</text><text x={20} y={70}>Lease Broker</text></svg>'''
+ARTIFACT_PAGE={**json.loads(BODY),"messages":[{**json.loads(BODY)["messages"][0],"author":{"role":"assistant"},"channel":"final","content":{"content_type":"text","parts":[ARTIFACT_SOURCE]}}]}
 OLDER_PAGE={"conversation_id":CID,"messages":[{**ROOT_PAGE["messages"][0],"id":OLDER,
     "content":{"content_type":"text","parts":["Older message"]}}],
     "page_info":{"start_cursor":OLDER,"end_cursor":OLDER,"has_previous_page":False,"has_next_page":True}}
@@ -62,6 +64,7 @@ def main():
                 body=self.user_script.encode();mime="text/javascript; charset=utf-8"
             elif self.path.startswith("/backend-api/conversations/"):
                 if "/messages?" in self.path:body=json.dumps(OLDER_PAGE).encode()
+                elif "?num_turns=11" in self.path:body=json.dumps(ARTIFACT_PAGE).encode()
                 elif "?num_turns=10" in self.path:body=json.dumps(ROOT_PAGE).encode()
                 else:body=BODY
                 mime="application/json"
@@ -136,7 +139,7 @@ def main():
                       '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
                     window.GM_xmlhttpRequest=async opts=>{
                       if(opts.url.endsWith('/v1/rendered-evidence')){document.documentElement.dataset.evidence=opts.data;opts.onload({status:200,responseText:JSON.stringify({ok:true,saved:true})});return;}
-                      if(opts.url.includes('/v1/presentation?')){opts.onload({status:200,responseText:JSON.stringify({ok:true,archived:opts.method==='POST'})});return;}
+                      if(opts.url.includes('/v1/presentation?')){if(opts.method==='POST'){(archive.artifacts??=[]).push(JSON.parse(opts.data));document.documentElement.dataset.artifacts=JSON.stringify(archive.artifacts);}opts.onload({status:200,responseText:JSON.stringify({ok:true,archived:opts.method==='POST'})});return;}
                       if(opts.url.endsWith('/v1/live')){document.documentElement.dataset.liveFrame=opts.data;opts.onload({status:200,responseText:'{"ok":true}'});return;}
                       const snapshot=JSON.parse(opts.data),{id,exportedAt,...payload}=snapshot;
                       const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable(payload)));
@@ -175,8 +178,13 @@ def main():
                         return json.loads(js("return document.documentElement.dataset.liveFrame || '{}'"))
                     until(lambda:current_live().get("source")=="observed-stream" and current_live().get("generating") and any(r["text"]=="受信" for r in current_live().get("rows",[])),"intermediate stream frame")
                     until(lambda:any(s["capture"]["method"]=="observed-stream" and any(p["text"]=="受信成功" for m in s["messages"].values() for p in m["parts"]) for s in archived()),"completed stream persisted")
-                    js("document.querySelector('main').insertAdjacentHTML('afterbegin','<div>test</div><div>test 正常受信。</div>')")
+                    js("document.querySelector('main textarea').insertAdjacentHTML('beforebegin','<div>test</div><div>test 正常受信。</div>')")
                     until(lambda:js("return !!document.documentElement.dataset.evidence"),"durable rendered evidence without reload")
+                    js("""document.querySelector('main').innerHTML='<div>evidence/</div><section><strong>revision-8-display-primary/</strong><div>README.md</div><div>RESUME.md</div><div>evidence/</div><small>Raw recording evidence</small><div>probe/</div><small>Capture probe fixtures</small></section><svg width="200" height="90" viewBox="0 0 200 90"><rect width="200" height="90" fill="white"/><text x="10" y="20" fill="black">Splitcast Zero / R8</text><text x="20" y="45">Display-primary Capture</text><text x="20" y="70">Lease Broker</text></svg>';void fetch('/backend-api/conversations/"""+CID+"""?num_turns=11').then(r=>r.json())""")
+                    until(lambda:len(json.loads(js("return document.documentElement.dataset.artifacts || '[]'")))>=2,"individual materialized artifacts")
+                    artifacts=json.loads(js("return document.documentElement.dataset.artifacts"))
+                    assert any("README.md" in json.dumps(a) and "RESUME.md" in json.dumps(a) for a in artifacts)
+                    assert any(a["node"][0]=="svg" and a["node"][1]["viewBox"]=="0 0 200 90" for a in artifacts)
                     print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass","stream":"pass","anonymousSurface":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1500:]);raise
