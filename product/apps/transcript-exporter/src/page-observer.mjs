@@ -1,8 +1,10 @@
 import {matchRequest} from '../../../packages/transcript-core/src/chatgpt.mjs';
 import {conversationId} from './capture.mjs';
 import {routeShape,streamShape} from './diagnostic-probe.mjs';
+import {readConversationStream} from './stream-acquisition.mjs';
 
 export const CAPTURE_EVENT='tenzyu:transcript-response:v1';
+export const STREAM_EVENT='tenzyu:transcript-stream:v1';
 export const READY_EVENT='tenzyu:transcript-tap-ready:v1';
 const MAX=20*1024*1024;
 async function boundedText(response){
@@ -24,7 +26,7 @@ async function boundedText(response){
     void reader.cancel().catch(()=>{});
   }
 }
-export function observeFetch(page,emit,{observeStream}={}){
+export function observeFetch(page,emit,{observeStream,emitStream}={}){
   const original=page.fetch;
   let inflight=0,streamInFlight=0;
   function observed(...args){
@@ -35,14 +37,15 @@ export function observeFetch(page,emit,{observeStream}={}){
       const method=String(init?.method??input?.method??'GET').toUpperCase();
       const match=matchRequest({url,method});
       if(!match){
-        if(observeStream&&method==='POST'&&new URL(url).origin===new URL(page.location.href).origin&&/^\/backend-(?:api|anon)\//.test(new URL(url).pathname)&&streamInFlight<1){
+        if((observeStream||emitStream)&&method==='POST'&&new URL(url).origin===new URL(page.location.href).origin&&/^\/backend-(?:api|anon)\//.test(new URL(url).pathname)&&streamInFlight<1){
+          const scope=conversationId(page.location.href);
           streamInFlight++;
           void result.then(async response=>{
             if(response.status!==200||response.redirected||response.url!==url||!/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type')??''))return;
             const route=routeShape(url);
-            observeStream({route,method,format:'SSE',shapes:[]});
-            const shapes=await streamShape(response.clone());
-            observeStream({route,method,format:'SSE',shapes});
+            const report=shapes=>observeStream?.({route,method,format:'SSE',shapes});report([]);
+            if(emitStream&&scope&&new URL(url).pathname==='/backend-api/f/conversation')await readConversationStream(response.clone(),scope,frame=>{if(conversationId(page.location.href)===scope)emitStream(frame);},report);
+            else report(await streamShape(response.clone()));
           }).catch(()=>{}).finally(()=>{streamInFlight--;});
         }
         return result;

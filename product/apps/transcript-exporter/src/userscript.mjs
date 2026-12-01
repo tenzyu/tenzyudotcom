@@ -2,7 +2,7 @@ import {state,visibleNodes,acquisitionScroll,generationActive} from './dom.mjs';
 import {createOutbox} from './archive-outbox.mjs';
 import {createAutoArchive} from './auto-archive.mjs';
 import {acquireHistory} from './acquire.mjs';
-import {CAPTURE_EVENT,READY_EVENT} from './page-observer.mjs';
+import {CAPTURE_EVENT,READY_EVENT,STREAM_EVENT} from './page-observer.mjs';
 import {domProbe,PROBE_REQUEST,PROBE_RESULT} from './diagnostic-probe.mjs';
 import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-prefetch.mjs';
 import {createMessageJump,discoverRevision} from './source-navigation.mjs';
@@ -32,8 +32,8 @@ if(!GM_info.isIncognito){
     }
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
-  let liveStatus='Not connected';
-  const publishLive=createLivePublisher({read:(session,sequence)=>liveFrame(session,sequence,archive.snapshot()),request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
+  let liveStatus='Not connected',streamState=null,streamStatus='No observed stream';
+  const publishLive=createLivePublisher({read:(session,sequence)=>liveFrame(session,sequence,archive.snapshot(),streamState),request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
   setInterval(()=>{void publishLive();},750);
   let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
   const jump=createMessageJump();
@@ -66,7 +66,7 @@ if(!GM_info.isIncognito){
       if(generationActive()){acquisition='Waiting for generation to finish';schedule();return;}
       {
         const result=await archive.reconcile();
-        if(result){queued++;acquisition='Queued '+result.coverage;void flush();void publishLive();}
+        if(result){queued++;acquisition='Queued '+result.coverage;const ids=new Set(result.snapshot.activePath.map(k=>result.snapshot.messages[k].providerId));if(streamState?.conversationId===result.snapshot.source.conversationId&&streamState.ended&&streamState.rows.every(r=>ids.has(r.id)))streamState=null;void flush();void publishLive();}
         else acquisition=archive.networkError()??'No new snapshot';
         const session=archive.route();
         if(!hasDom||!session||interaction||document.visibilityState!=='visible')return;
@@ -85,6 +85,27 @@ if(!GM_info.isIncognito){
     }catch(error){lastError=String(error.message??error);acquisition='Capture failed';}
     finally{writing=false;if(dirty)schedule();}
   }
+  document.addEventListener(STREAM_EVENT,event=>{
+    if(typeof event.detail!=='string'||event.detail.length>8*1024*1024)return;
+    try{
+      const frame=JSON.parse(event.detail),session=archive.route();
+      if(!session||frame.conversationId!==session.id||!Array.isArray(frame.rows)||!Array.isArray(frame.completed))return;
+      streamState=frame;
+      streamStatus=frame.interrupted?'Interrupted; not saved':frame.ended?'Stream ended':frame.rows.length?'Receiving visible stream messages':'Waiting for visible messages';
+      void publishLive();
+      if(frame.ended&&!frame.interrupted&&frame.completed.length){
+        const base=archive.snapshot(),messages={},activePath=[];
+        const completed=frame.completed.filter(m=>m.role==='user'||m.role==='assistant');
+        if(!completed.some(m=>m.role==='assistant'))return;
+        for(const m of completed){const key='m'+activePath.length;messages[key]=m;activePath.push(key);}
+        const snapshot={schemaVersion:1,id:crypto.randomUUID(),source:{provider:'chatgpt',conversationId:session.id},title:base?.title??document.title,
+          createdAt:base?.createdAt??null,updatedAt:null,exportedAt:new Date().toISOString(),
+          capture:{method:'observed-stream',freshness:'unverified',rawRecordCount:completed.length},
+          coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages,activePath,revisions:[]};
+        void outbox.enqueue(snapshot).then(()=>{queued++;streamStatus='Completed visible text queued';void flush();},e=>{streamStatus='Stream persistence: '+String(e.message??e);});
+      }
+    }catch(e){streamStatus='Stream rejected: '+String(e.message??e);}
+  });
   document.addEventListener(CAPTURE_EVENT,event=>{
     if(typeof event.detail!=='string'||event.detail.length>48*1024*1024)return;
     try{if(archive.receive(JSON.parse(event.detail))){received++;schedule();}}catch(error){lastError=String(error.message??error);}
@@ -128,8 +149,9 @@ if(!GM_info.isIncognito){
     const pending=await outbox.count();
     pageProbe=null;document.dispatchEvent(new Event(PROBE_REQUEST));
     alert([
-      'Transcript Archive 0.4.2',
+      'Transcript Archive 0.4.3',
       'Live sync: '+liveStatus,
+      'Stream acquisition: '+streamStatus,
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,
       'Conversation route: '+(route?'recognized':'not recognized'),

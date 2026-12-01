@@ -36,9 +36,17 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
       account(JSON.stringify(record));paths.push(record);
       return ids;
     };
-    const next=addPath(snapshot.activePath,'Active path');
+    const streaming=snapshot.capture.method==='observed-stream';
+    const next=addPath(snapshot.activePath,streaming?'Observed stream segment':'Active path');
     for(const revision of snapshot.revisions)revision.paths.forEach((path,i)=>addPath(path,'Revision '+snapshot.messages[revision.anchorMessageId].providerId+' / '+(i+1)));
     if(!next.length)return;
+    if(streaming){
+      // Stream segments establish chronology, not a complete provider graph.
+      // Keep earlier history, suppress already-observed IDs, and let a later
+      // complete GET replace the derived path.
+      const known=new Set(active.map(id=>byId.get(id)));
+      active=[...active,...next.filter(id=>!known.has(byId.get(id)))];return;
+    }
     if(!active.length||snapshot.coverage.activePath==='observed-complete'){active=next;return;}
     const a=active.map(id=>byId.get(id)),b=next.map(id=>byId.get(id));
     const oldIds=new Set(a),newIds=new Set(b);

@@ -20,7 +20,7 @@ export function validateSnapshot(s) {
   shape(s.source,['provider','conversationId'],'source');
   check(nonempty(s.source.provider) && nonempty(s.source.conversationId),'source identity');
   shape(s.capture,['method','freshness','rawRecordCount'],'capture');
-  check(['observed-network','visible-dom'].includes(s.capture.method) &&
+  check(['observed-network','observed-stream','visible-dom'].includes(s.capture.method) &&
     ['unverified','stale','verified'].includes(s.capture.freshness) &&
     Number.isSafeInteger(s.capture.rawRecordCount) && s.capture.rawRecordCount >= 0,'capture values');
   shape(s.coverage,['activePath','revisions','assets'],'coverage');

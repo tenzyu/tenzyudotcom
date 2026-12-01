@@ -19,7 +19,7 @@ The first start after a schema change converts observation references before ser
 
 ## Live sync
 
-Keep the userscript and receiver running. Select a live conversation in the sidebar. The source label distinguishes current rendered content from the last observed network response and from an empty connection. Live previews expire 90 seconds after the source stops sending updates. The preview uses a bounded temporary database record and is not included in original JSON downloads. Only observed conversation responses enter the archive or JSON exports.
+Keep the userscript and receiver running. Select a live conversation in the sidebar. The source label distinguishes current rendered content from the last observed network response and from an empty connection. Live previews expire 90 seconds after the source stops sending updates. The preview uses a bounded temporary database record and is not included in original JSON downloads. Visible streaming text is previewed directly from the ordinary response stream. Successfully completed plain-text messages are saved as explicitly partial stream observations. Full GET observations remain the authority for the conversation graph.
 
 ## Rich content
 
