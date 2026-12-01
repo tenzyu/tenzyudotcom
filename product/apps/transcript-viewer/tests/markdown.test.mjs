@@ -37,3 +37,19 @@ test('code examples retain source and arbitrary HTML remains inert',()=>{
   assert.equal(main.querySelectorAll('script,img,[onerror]').length,0);
   dom.window.close();
 });
+
+test('unresolved dynamic geometry cannot silently produce a misleading partial SVG',()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  main.append(renderMarkdown(d,'<card><svg viewBox="0 0 400 200"><rect x={position} y={10} width={40} height={30}/><text x={20} y={20}>{label}</text></svg><caption>Meaningful caption</caption></card>'));
+  assert.equal(main.querySelectorAll('svg').length,0);
+  assert.ok(main.textContent.includes('requires its resolved source view'));
+  assert.ok(main.textContent.includes('Meaningful caption'));
+  dom.window.close();
+});
+test('resolved SVG preserves coordinate system and font family',()=>{
+  const dom=new JSDOM('<main></main>'),d=dom.window.document,main=d.querySelector('main');
+  main.append(renderMarkdown(d,'<svg width={400} height={200}><g fontFamily="Noto Sans JP, sans-serif"><text x={30} y={50}>日本語</text></g></svg>'));
+  assert.equal(main.querySelector('svg').getAttribute('viewBox'),'0 0 400 200');
+  assert.equal(main.querySelector('g').getAttribute('font-family'),'Noto Sans JP, sans-serif');
+  dom.window.close();
+});

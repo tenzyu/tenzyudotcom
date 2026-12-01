@@ -5,7 +5,7 @@ import {acquireHistory} from './acquire.mjs';
 import {CAPTURE_EVENT,READY_EVENT} from './page-observer.mjs';
 import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-prefetch.mjs';
 import {createMessageJump,discoverRevision} from './source-navigation.mjs';
-import {createLivePublisher} from './live-sync.mjs';
+import {createLivePublisher,liveFrame} from './live-sync.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
@@ -32,7 +32,7 @@ if(!GM_info.isIncognito){
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
   let liveStatus='Not connected';
-  const publishLive=createLivePublisher({request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
+  const publishLive=createLivePublisher({read:(session,sequence)=>liveFrame(session,sequence,archive.snapshot()),request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
   setInterval(()=>{void publishLive();},750);
   let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
   const jump=createMessageJump();
@@ -65,7 +65,7 @@ if(!GM_info.isIncognito){
       if(generationActive()){acquisition='Waiting for generation to finish';schedule();return;}
       {
         const result=await archive.reconcile();
-        if(result){queued++;acquisition='Queued '+result.coverage;void flush();}
+        if(result){queued++;acquisition='Queued '+result.coverage;void flush();void publishLive();}
         else acquisition=archive.networkError()??'No new snapshot';
         const session=archive.route();
         if(!hasDom||!session||interaction||document.visibilityState!=='visible')return;
@@ -121,7 +121,7 @@ if(!GM_info.isIncognito){
     const route=archive.route();
     const pending=await outbox.count();
     alert([
-      'Transcript Archive 0.4.0',
+      'Transcript Archive 0.4.1',
       'Live sync: '+liveStatus,
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,

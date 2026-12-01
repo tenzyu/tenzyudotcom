@@ -19,11 +19,11 @@ The first start after a schema change converts observation references before ser
 
 ## Live sync
 
-Keep the userscript and receiver running. Select a live conversation in the sidebar to see the current browser display while a response is generated. Live previews expire 90 seconds after the source stops sending updates. The preview uses a bounded temporary database record and is not included in original JSON downloads. Only observed conversation responses enter the archive or JSON exports.
+Keep the userscript and receiver running. Select a live conversation in the sidebar. The source label distinguishes current rendered content from the last observed network response and from an empty connection. Live previews expire 90 seconds after the source stops sending updates. The preview uses a bounded temporary database record and is not included in original JSON downloads. Only observed conversation responses enter the archive or JSON exports.
 
 ## Rich content
 
-Archived rich layouts and static diagrams render locally. Interactive controls and unavailable media are shown as read-only representations; open the source conversation for the original interaction.
+Archived rich layouts and resolved static diagrams render locally. Diagrams with unresolved geometry are not rendered as partial figures. Interactive controls and unavailable media are shown as read-only representations; open the source conversation for the original interaction.
 
 ## Organize conversations
 

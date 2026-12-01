@@ -132,7 +132,9 @@ def main():
                     assert len(archived())==count
                     until(lambda:'DOM only' in js("return document.documentElement.dataset.liveFrame || ''"),"live preview updated")
                     until(lambda:js("return document.documentElement.dataset.pendingCount==='0'"),"outbox acknowledgement")
-                    print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass"}))
+                    js("document.querySelectorAll('[data-message-id],[data-message-author-role]').forEach(n=>{n.removeAttribute('data-message-id');n.removeAttribute('data-message-author-role');})")
+                    until(lambda:json.loads(js("return document.documentElement.dataset.liveFrame || '{}'")).get("source")=="observed-network","network-only live connection")
+                    print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1500:]);raise
                 finally:

@@ -10,7 +10,9 @@ export function validateLiveFrame(frame){
     seen.add(row.id);
   }
   // Store only fields in the live protocol, never arbitrary page objects.
-  const clean={conversationId:frame.conversationId,title:frame.title,generating:frame.generating,rows:frame.rows.map(({id,role,text})=>({id,role,text}))};
+  const source=frame.source??'rendered-preview';
+  if(!['waiting','observed-network','rendered-preview'].includes(source)||source==='waiting'&&frame.rows.length||source!=='rendered-preview'&&frame.generating)throw Error('Invalid live source');
+  const clean={conversationId:frame.conversationId,title:frame.title,generating:frame.generating,source,rows:frame.rows.map(({id,role,text})=>({id,role,text}))};
   const payload=JSON.stringify(clean);if(Buffer.byteLength(payload)>LIVE_BYTES)throw Error('Live frame too large');
   return {session:frame.session,sequence:frame.sequence,conversationId:clean.conversationId,payload};
 }

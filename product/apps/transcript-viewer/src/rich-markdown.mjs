@@ -2,7 +2,7 @@
 const layouts=new Map([['box','div'],['card','section'],['row','div'],['col','div'],['grid','div'],['grid-item','div'],['flow','div'],['flow-item','div'],['carousel','div'],['carousel-item','section'],['table','table'],['table-section','tbody'],['table-row','tr'],['table-cell','td'],['list','ul'],['list-item','li'],['blockquote','blockquote'],['title','strong'],['text','span'],['caption','small'],['badge','span'],['label','span'],['bold','strong'],['italic','em'],['underline','u'],['strikethrough','del'],['code','code'],['divider','hr'],['spacer','span'],['escape','span'],['pressable','div'],['button','span'],['popover','div'],['popover-trigger','span'],['popover-content','div'],['form','div']]);
 const passive=new Set(['icon','favicon','math','checkbox','radio','radio-group','select','slider','segmented-control','input','textarea','date-picker','Entity','Link','Cite','FileCite','MemoryCite','FollowUp','AsyncImage','AsyncImageGroup','AsyncVideo','Chart','MapWidgetV2','FileNavList','WritingBlock','CodeBlock','AppBlock']);
 const svgTags=new Set(['svg','g','rect','circle','ellipse','line','polyline','polygon','path','text','tspan','defs','linearGradient','radialGradient','stop','clipPath','title','desc']);
-const svgAttrs=new Set('viewBox width height x y x1 y1 x2 y2 cx cy r rx ry d points transform fill fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin opacity font-size font-weight text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform preserveAspectRatio'.split(' '));
+const svgAttrs=new Set('viewBox font-family font-style letter-spacing textLength lengthAdjust vector-effect width height x y x1 y1 x2 y2 cx cy r rx ry d points transform fill fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin opacity font-size font-weight text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform preserveAspectRatio'.split(' '));
 const names=new Set([...layouts.keys(),...passive,...svgTags]);
 const quoteChar=c=>c==='"'||c==="'"||c==='\x60';
 function readTag(source,start){
@@ -31,7 +31,7 @@ function literal(raw){
   return /^[\w.-]+$/.test(s)?s:undefined;
 }
 function attributes(raw){
-  const attrs=Object.create(null);let i=0;
+  const attrs=Object.create(null);let i=0,unresolved=false;
   while(i<raw.length){
     const m=/^\s*([A-Za-z][\w-]*)\s*(?:=\s*)?/.exec(raw.slice(i));if(!m)break;
     i+=m[0].length;
@@ -40,9 +40,9 @@ function attributes(raw){
     if(ch==='"'||ch==="'"){i++;while(i<raw.length&&raw[i]!==ch){if(raw[i]==='\\')i++;i++;}i++;}
     else if(ch==='{'){let depth=1,q='';i++;while(i<raw.length&&depth){const c=raw[i++];if(q){if(c==='\\')i++;else if(c===q)q='';}else if(quoteChar(c))q=c;else if(c==='{')depth++;else if(c==='}')depth--;}}
     else{while(i<raw.length&&!/\s/.test(raw[i]))i++;}
-    const value=literal(raw.slice(start,i));if(value!==undefined)attrs[m[1]]=value;
+    const value=literal(raw.slice(start,i));if(value!==undefined)attrs[m[1]]=value;else unresolved=true;
   }
-  return attrs;
+  return {attrs,unresolved};
 }
 function codeEnd(s,i){
   if(s[i]!=='\x60'&&s[i]!=='~')return -1;
@@ -69,7 +69,7 @@ function parse(source){
     if(!tag.self&&!source.includes('</'+tag.name+'>',tag.end)){i=tag.end;continue;}
     if(++count>4096||stack.length>40)throw Error('Rich content exceeds render budget');
     append(i);
-    const node={name:tag.name,attrs:attributes(tag.raw),children:[]};
+    const node={name:tag.name,...attributes(tag.raw),children:[]};
     stack.at(-1).children.push(node);found=true;
     if(!tag.self){
       if(['WritingBlock','CodeBlock','AppBlock','escape'].includes(tag.name)){
@@ -86,6 +86,11 @@ function parse(source){
 }
 const svgns='http://www.w3.org/2000/svg';
 const color=v=>/^(?:#[0-9a-f]{3,8}|[a-zA-Z]{1,24}|rgba?\([\d., %]+\))$/i.test(v);
+function svgIsResolved(node){
+  if(typeof node==='string')return !/[{}]|<\/?[A-Za-z]/.test(node);
+  if(!svgTags.has(node.name)||node.unresolved)return false;
+  return node.children.every(svgIsResolved);
+}
 function renderSvg(document,node){
   if(typeof node==='string')return document.createTextNode(node.trim());
   if(!svgTags.has(node.name))return document.createDocumentFragment();
@@ -98,7 +103,7 @@ function renderSvg(document,node){
     if(['fill','stroke','stop-color'].includes(attr)&&!color(s))continue;
     element.setAttribute(attr,s);
   }
-  if(node.name==='svg'){element.classList.add('rich-diagram');element.removeAttribute('height');}
+  if(node.name==='svg'){element.classList.add('rich-diagram');if(!element.hasAttribute('viewBox')){const w=Number(node.attrs.width),h=Number(node.attrs.height);if(w>0&&h>0)element.setAttribute('viewBox','0 0 '+w+' '+h);}if(element.hasAttribute('viewBox')){element.removeAttribute('width');element.removeAttribute('height');}}
   for(const child of node.children)element.append(renderSvg(document,child));
   return element;
 }
@@ -120,7 +125,7 @@ function renderChart(document,attrs){
 function renderNode(document,node,markdown){
   if(typeof node==='string')return markdown(document,node);
   const {name,attrs,children}=node;
-  if(name==='svg')return renderSvg(document,node);
+  if(name==='svg')return svgIsResolved(node)?renderSvg(document,node):placeholder(document,'Diagram requires its resolved source view; incomplete geometry is not rendered.');
   if(name==='escape')return document.createTextNode(children.join(''));
   if(name==='icon')return document.createDocumentFragment();
   if(name==='Entity'||name==='Link'||name==='FollowUp')return document.createTextNode(textValue(attrs,'value','title')||children.filter(c=>typeof c==='string').join(''));
