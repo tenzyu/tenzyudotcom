@@ -28,9 +28,10 @@ Apps compose libraries. Packages contain reusable business rules and shared tech
 
 - `product/apps/web`: Next.js route handlers, localized URL policy, presentation, content storage binding, editor authentication and cache policy. Existing public routes are blog, notes, scraps, links, tools, osu and portfolio.
 - `product/apps/osu-skin-workbench`: Tauri native filesystem operations and a React/Vite application. Imports pure skin projection and reusable UI.
-- `product/apps/transcript-exporter`: Firefox extension that exports observed conversation responses or visible messages to local snapshots without issuing private API requests. JSON is canonical; HTML is derived.
-- `product/apps/transcript-viewer`: independent read-only loopback viewer for transcript archives.
-- `product/packages/transcript-core` and `product/packages/transcript-storage`: snapshot schema, source adapter, and local archive storage.
+- [`transcript-exporter`](../../product/apps/transcript-exporter): browser acquisition and local receiver.
+- [`transcript-viewer`](../../product/apps/transcript-viewer): loopback server, conversation projection, and archive organization.
+- [`transcript-core`](../../product/packages/transcript-core/src/index.mjs): snapshot validation and semantic identity. The [ChatGPT adapter](../../product/packages/transcript-core/src/chatgpt.mjs) assembles observed responses.
+- [`transcript-storage`](../../product/packages/transcript-storage/src/index.mjs): archive persistence. [`archive-db.mjs`](../../product/packages/transcript-storage/src/archive-db.mjs) owns the SQLite schema, [`attachments.mjs`](../../product/packages/transcript-storage/src/attachments.mjs) owns attachment storage, and [`downloads.mjs`](../../product/packages/transcript-storage/src/downloads.mjs) owns download adoption.
 
 Apps import packages through public exports. Packages do not import apps. Generic UI runtime cannot import supporting UI runtime. Stories can demonstrate both. Supporting storage cannot import publishing or Next. Publishing cannot import storage or Next. App adapters bind capabilities to environment and framework services. The external `tenzyudotcom-content` repository owns authored content.
 
