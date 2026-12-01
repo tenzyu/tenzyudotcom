@@ -19,6 +19,8 @@ test('compressed messages are shared, original bytes and legacy JSON remain read
   const db=await openStore(root);try{assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n,3);}finally{db.close();}
   const legacy=snapshot('legacy');legacy.source.conversationId='legacy';
   await writeFile(join(root,'legacy.json'),JSON.stringify(legacy));
+  assert.equal((await scanArchive(root)).groups.length,1);
+  await compactLegacyArchives(root,root+'-backup');t.after(()=>rm(root+'-backup',{recursive:true,force:true}));
   assert.equal((await scanArchive(root)).groups.length,2);
   const index=await scanArchive(root,'second');assert.equal(index.groups.length,1);assert.equal(index.groups[0].snapshots.length,1);
   assert.deepEqual((await loadArchive(index,a.digest)).bytes,raw);
@@ -45,4 +47,25 @@ test('legacy compaction preserves exact bytes, moves only verified originals, an
   assert.equal(usage.observations,1);assert.equal(usage.uniqueMessages,2);assert.equal(usage.categories.legacyJSON.files,1);
   assert.ok(usage.categories.database.bytes>0);
   assert.deepEqual(await compactLegacyArchives(archive,backup),{moved:0,retained:0,invalid:1});
+});
+
+test('persistent substring index includes Japanese, punctuation and short terms; preview is not the payload',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'archive-search-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const s=snapshot('日本語/特殊-abc DEF');
+  s.messages.m1.parts[0]={kind:'tool-result',text:JSON.stringify({tool:'test',text:'日本語/特殊-abc DEF',omitted:false}),language:null,availability:'inline'};
+  const {digest}=await writeObservation(root,s);
+  for(const q of ['日','日本','日本語','特殊-abc','ABC def','語/特'])assert.equal((await scanArchive(root,q)).groups.length,1,q);
+  assert.equal((await scanArchive(root,'absent')).groups.length,0);
+  const preview=await getObservation(root,digest,{preview:true});
+  assert.equal(preview.snapshot.messages.m1.parts[0].lazy,true);
+  assert.ok(!preview.snapshot.messages.m1.parts[0].text.includes('特殊'));
+  const {getMessage}=await import('../src/archive-db.mjs');
+  assert.deepEqual(await getMessage(root,digest,'m1'),s.messages.m1);
+});
+test('shared chunks do not duplicate unchanged observation prefixes',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'archive-chunks-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const s=snapshot();for(let i=2;i<260;i++){s.messages['m'+i]={...s.messages.m0,providerId:String(i)};s.activePath.push('m'+i);}
+  await writeObservation(root,s);
+  const changed=structuredClone(s);changed.messages.m259.parts[0].text='new';await writeObservation(root,changed);
+  const db=await openStore(root);try{assert.equal(db.prepare('SELECT count(*) AS n FROM chunks').get().n,7);}finally{db.close();}
 });

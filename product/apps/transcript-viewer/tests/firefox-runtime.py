@@ -44,7 +44,11 @@ def fixture(updated=False):
 def main():
     with tempfile.TemporaryDirectory(prefix="transcript-viewer-") as tmp:
         tmp=Path(tmp)
-        (tmp/"first.json").write_text(json.dumps(fixture()))
+        def ingest(data):
+            subprocess.run(["node","--input-type=module","-e",
+                "import {writeObservation} from './product/packages/transcript-storage/src/index.mjs'; await writeObservation(process.argv[1],JSON.parse(process.argv[2]));",
+                str(tmp),json.dumps(data)],cwd=ROOT.parents[2],check=True,timeout=30)
+        ingest(fixture())
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0)); port=sock.getsockname()[1]
         driver=subprocess.Popen(["geckodriver","--host","127.0.0.1","--port",str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -100,7 +104,7 @@ def main():
             eid=element["element-6066-11e4-a52e-4f735466cecf"]
             request("POST",session+"/element/"+eid+"/value",{"text":str(sample)})
             until(lambda:js("return document.querySelector('.file-status')?.textContent.includes('Archived.')"),"attachment archive")
-            (tmp/"second.json").write_text(json.dumps(fixture(True)))
+            ingest(fixture(True))
             until(lambda:js("return document.body.textContent.includes('New observed message')"),"live update")
             assert js("return document.querySelector('.viewport').scrollWidth<=document.querySelector('.viewport').clientWidth+1")
             request("POST",session+"/url",{"url":url})

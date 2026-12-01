@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import {isAbsolute} from 'node:path';
-import {writeSnapshot} from '../../../packages/transcript-storage/src/index.mjs';
+import {writeObservation} from '../../../packages/transcript-storage/src/index.mjs';
 const max=64*1024*1024;
 export async function handle(message){
   if(message?.type!=='writeSnapshot'||typeof message.directory!=='string'||!isAbsolute(message.directory))
     throw new Error('Expected writeSnapshot with an absolute archive directory');
-  return {ok:true,...await writeSnapshot(message.directory,message.snapshot)};
+  return {ok:true,...await writeObservation(message.directory,message.snapshot)};
 }
 async function read(){
   const chunks=[];let size=0,length;

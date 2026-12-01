@@ -5,11 +5,90 @@ import {join} from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {semanticDigest,validateSnapshot,parseSnapshot} from '../../transcript-core/src/index.mjs';
 
-const limit=64*1024*1024;
+const limit=64*1024*1024,chunkSize=128,defaultBudget=4*1024**3;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const pack=bytes=>gzipSync(bytes,{level:6});
 const unpack=bytes=>gunzipSync(bytes,{maxOutputLength:limit});
-const summaryOf=(snapshot,digest)=>({digest,source:snapshot.source,title:snapshot.title,createdAt:snapshot.createdAt,updatedAt:snapshot.updatedAt,exportedAt:snapshot.exportedAt,coverage:snapshot.coverage});
+const decode=bytes=>JSON.parse(unpack(bytes));
+const summaryOf=(s,digest)=>({digest,source:s.source,title:s.title,createdAt:s.createdAt,updatedAt:s.updatedAt,exportedAt:s.exportedAt,coverage:s.coverage});
+const fields=m=>[m.providerId,m.role,m.parentProviderId??'',...m.parts.flatMap(p=>[p.kind,p.text,p.language??'',p.availability])];
+const normalized=m=>fields(m).map(s=>s.toLowerCase());
+function shortToken(s){return 'x'+[...s].map(c=>c.codePointAt(0).toString(16).padStart(6,'0')).join('');}
+function shortTokens(texts){
+  const set=new Set();
+  for(const s of texts){let previous='';for(const c of s){set.add(shortToken(c));if(previous)set.add(shortToken(previous+c));previous=c;}}
+  return [...set].join(' ');
+}
+export function previewMessage(m){
+  return {...m,parts:m.parts.map(p=>{
+    if(!['tool-call','tool-result'].includes(p.kind))return p;
+    let value;try{value=JSON.parse(p.text);}catch{}
+    let label=null;
+    if(typeof value?.text==='string'&&value.text.length<=65536){try{const parsed=JSON.parse(value.text);if(typeof parsed?.path==='string'&&parsed.path.length<=256)label=parsed.path;}catch{}}
+    return {...p,text:JSON.stringify({tool:typeof value?.tool==='string'?value.tool:'',contentType:value?.contentType??null,text:label?JSON.stringify({path:label}):'',omitted:!!value?.omitted}),lazy:true};
+  })};
+}
+function indexMessage(db,id,m){
+  const texts=normalized(m);
+  db.prepare('INSERT INTO search_long(rowid,body) VALUES (?,?)').run(id,texts.join('\u0001'));
+  db.prepare('INSERT INTO search_short(rowid,body) VALUES (?,?)').run(id,shortTokens(texts));
+  db.prepare('UPDATE messages SET preview=? WHERE id=?').run(pack(JSON.stringify(previewMessage(m))),id);
+}
+function writeChunks(db,kind,values){
+  const ids=[],find=db.prepare('SELECT id FROM chunks WHERE hash=?'),insert=db.prepare('INSERT INTO chunks(hash,payload) VALUES (?,?)'),member=db.prepare('INSERT OR IGNORE INTO chunk_members(chunk_id,message_id) VALUES (?,?)');
+  for(let i=0;i<values.length;i+=chunkSize){
+    const slice=values.slice(i,i+chunkSize),data=JSON.stringify([kind,slice]),key=hash(data);
+    const found=find.get(key);let id;
+    if(found)id=found.id;
+    else{id=Number(insert.run(key,pack(data)).lastInsertRowid);if(kind==='refs')for(const [,message] of slice)member.run(id,message);}
+    ids.push(id);
+  }
+  return ids;
+}
+function readChunks(db,kind,ids){
+  const get=db.prepare('SELECT hash,payload FROM chunks WHERE id=?');
+  return ids.flatMap(id=>{
+    const row=get.get(id);if(!row)throw Error('Missing archive chunk');
+    const raw=unpack(row.payload);if(hash(raw)!==row.hash)throw Error('Archive chunk integrity mismatch');
+    const [type,values]=JSON.parse(raw);if(type!==kind||!Array.isArray(values))throw Error('Invalid archive chunk');return values;
+  });
+}
+function encodeObservation(db,digest,header,refs){
+  const refIds=writeChunks(db,'refs',refs);
+  const encoded={...header,activePath:writeChunks(db,'path',header.activePath),revisions:header.revisions.map(r=>({...r,paths:r.paths.map(path=>writeChunks(db,'path',path))}))};
+  const link=db.prepare('INSERT OR IGNORE INTO observation_chunks(digest,chunk_id) VALUES (?,?)');
+  for(const id of refIds)link.run(digest,id);
+  return {header:pack(JSON.stringify(encoded)),refs:pack(JSON.stringify(refIds))};
+}
+function decodeObservation(db,row){
+  const header=decode(row.header),refs=readChunks(db,'refs',decode(row.refs));
+  header.activePath=readChunks(db,'path',header.activePath);
+  header.revisions=header.revisions.map(r=>({...r,paths:r.paths.map(ids=>readChunks(db,'path',ids))}));
+  return {header,refs};
+}
+function migrate(db,version){
+  if(version===0){
+    db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, preview BLOB); CREATE TABLE observations(digest TEXT PRIMARY KEY, summary TEXT NOT NULL, header BLOB NOT NULL, refs BLOB NOT NULL, original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL, conversation_id TEXT NOT NULL, group_name TEXT NOT NULL, tags TEXT NOT NULL, PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;');
+  }else if(version===1)db.exec('ALTER TABLE messages ADD COLUMN preview BLOB;');
+  else throw Error('Unsupported archive database version');
+  db.exec("CREATE VIRTUAL TABLE search_long USING fts5(body,content='',tokenize='trigram'); CREATE VIRTUAL TABLE search_short USING fts5(body,content='',detail=none,tokenize='ascii'); CREATE TABLE chunks(id INTEGER PRIMARY KEY,hash TEXT NOT NULL UNIQUE,payload BLOB NOT NULL); CREATE TABLE chunk_members(chunk_id INTEGER NOT NULL,message_id INTEGER NOT NULL,PRIMARY KEY(chunk_id,message_id)) WITHOUT ROWID; CREATE INDEX chunk_members_message ON chunk_members(message_id,chunk_id); CREATE TABLE observation_chunks(digest TEXT NOT NULL,chunk_id INTEGER NOT NULL,PRIMARY KEY(digest,chunk_id)) WITHOUT ROWID; CREATE INDEX observation_chunks_chunk ON observation_chunks(chunk_id,digest);");
+  if(version===1){
+    for(const row of db.prepare('SELECT id,hash,payload FROM messages').iterate()){
+      const raw=unpack(row.payload);if(hash(raw)!==row.hash)throw Error('Archive message integrity mismatch');
+      indexMessage(db,row.id,JSON.parse(raw));
+    }
+    // Keyset iteration avoids holding every compressed observation in memory.
+    const next=db.prepare('SELECT digest,header,refs FROM observations WHERE digest>? ORDER BY digest LIMIT 1');
+    let cursor='';
+    for(;;){const row=next.get(cursor);if(!row)break;cursor=row.digest;const encoded=encodeObservation(db,row.digest,decode(row.header),decode(row.refs));db.prepare('UPDATE observations SET header=?,refs=? WHERE digest=?').run(encoded.header,encoded.refs,row.digest);}
+  }
+  db.exec('PRAGMA user_version=2;');
+}
+export function databaseBudget(){
+  const value=Number(process.env.TRANSCRIPT_DATABASE_MAX_BYTES??defaultBudget);
+  if(!Number.isSafeInteger(value)||value<16*1024**2)throw Error('Invalid TRANSCRIPT_DATABASE_MAX_BYTES');
+  return value;
+}
 export async function openStore(directory,{create=false}={}){
   if(create)await mkdir(directory,{recursive:true,mode:0o700});
   const root=await realpath(directory),path=join(root,'.transcripts.sqlite3');
@@ -21,19 +100,19 @@ export async function openStore(directory,{create=false}={}){
     db.exec('PRAGMA busy_timeout=5000;');
     if(create){
       db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
-      db.exec('BEGIN IMMEDIATE');
-      try{
-        const version=db.prepare('PRAGMA user_version').get().user_version;
-        if(version!==0&&version!==1)throw Error('Unsupported archive database version');
-        if(version===0){
-          db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, payload BLOB NOT NULL); CREATE TABLE observations(digest TEXT PRIMARY KEY, summary TEXT NOT NULL, header BLOB NOT NULL, refs BLOB NOT NULL, original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL, conversation_id TEXT NOT NULL, group_name TEXT NOT NULL, tags TEXT NOT NULL, PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID; PRAGMA user_version=1;');
-        }
-        db.exec('COMMIT');
-      }catch(e){db.exec('ROLLBACK');throw e;}
-    }else if(db.prepare('PRAGMA user_version').get().user_version!==1)throw Error('Archive database not initialized or unsupported');
+      const version=db.prepare('PRAGMA user_version').get().user_version;
+      if(version!==2){
+        db.exec('BEGIN IMMEDIATE');
+        try{const current=db.prepare('PRAGMA user_version').get().user_version;if(current!==2)migrate(db,current);db.exec('COMMIT');}
+        catch(e){db.exec('ROLLBACK');throw e;}
+      }
+      const pages=Math.floor(databaseBudget()/db.prepare('PRAGMA page_size').get().page_size);
+      db.exec('PRAGMA max_page_count='+pages);
+    }else if(db.prepare('PRAGMA user_version').get().user_version!==2)throw Error('Archive requires schema migration');
     return db;
   }catch(e){db.close();throw e;}
 }
+export async function initializeArchive(directory){const db=await openStore(directory,{create:true});db.close();}
 export async function writeObservation(directory,snapshot,{originalBytes=null}={}){
   validateSnapshot(snapshot);
   const raw=Buffer.from(JSON.stringify(snapshot));
@@ -45,15 +124,17 @@ export async function writeObservation(directory,snapshot,{originalBytes=null}={
     db.exec('BEGIN IMMEDIATE');
     try{
       if(db.prepare('SELECT 1 FROM observations WHERE digest=?').get(digest)){db.exec('COMMIT');return {digest,created:false};}
+      if(db.prepare('PRAGMA page_count').get().page_count*db.prepare('PRAGMA page_size').get().page_size>databaseBudget())throw Error('Archive database budget exceeded');
       const exists=db.prepare('SELECT id FROM messages WHERE hash=?'),insert=db.prepare('INSERT INTO messages(hash,payload) VALUES (?,?)');
       const refs=Object.entries(snapshot.messages).map(([id,message])=>{
         const bytes=Buffer.from(JSON.stringify(message)),key=hash(bytes),found=exists.get(key);
-        return [id,found?.id??Number(insert.run(key,pack(bytes)).lastInsertRowid)];
+        if(found)return [id,found.id];
+        const messageId=Number(insert.run(key,pack(bytes)).lastInsertRowid);indexMessage(db,messageId,message);return [id,messageId];
       });
-      const header=JSON.stringify({...snapshot,messages:null});
-      db.prepare('INSERT INTO observations VALUES (?,?,?,?,?)').run(digest,JSON.stringify(summaryOf(snapshot,digest)),pack(header),pack(JSON.stringify(refs)),originalBytes&&!raw.equals(originalBytes)?pack(originalBytes):null);
+      const {header,refs:encoded}=encodeObservation(db,digest,{...snapshot,messages:null},refs);
+      db.prepare('INSERT INTO observations VALUES (?,?,?,?,?)').run(digest,JSON.stringify(summaryOf(snapshot,digest)),header,encoded,originalBytes&&!raw.equals(originalBytes)?pack(originalBytes):null);
       db.exec('COMMIT');return {digest,created:true};
-    }catch(e){db.exec('ROLLBACK');throw e;}
+    }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
   }finally{db.close();}
 }
 function readMessage(db,key){
@@ -62,11 +143,17 @@ function readMessage(db,key){
   const bytes=unpack(row.payload);if(hash(bytes)!==row.hash)throw Error('Archive message integrity mismatch');
   return JSON.parse(bytes.toString());
 }
-export async function getObservation(directory,digest){
+export async function getObservation(directory,digest,{preview=false}={}){
   const db=await openStore(directory);if(!db)return null;
   try{
-    const row=db.prepare('SELECT header,refs,original FROM observations WHERE digest=?').get(digest);if(!row)return null;
-    const snapshot=JSON.parse(unpack(row.header));snapshot.messages=Object.fromEntries(JSON.parse(unpack(row.refs)).map(([id,key])=>[id,readMessage(db,key)]));
+    const row=db.prepare(preview?'SELECT header,refs FROM observations WHERE digest=?':'SELECT header,refs,original FROM observations WHERE digest=?').get(digest);if(!row)return null;
+    const {header:snapshot,refs}=decodeObservation(db,row);
+    if(preview){
+      const get=db.prepare('SELECT hash,preview FROM messages WHERE id=?'),keys={};
+      snapshot.messages=Object.fromEntries(refs.map(([id,key])=>{const m=get.get(key);if(!m)throw Error('Missing archive preview');keys[id]=m.hash;return [id,decode(m.preview)];}));
+      return {snapshot,keys};
+    }
+    snapshot.messages=Object.fromEntries(refs.map(([id,key])=>[id,readMessage(db,key)]));
     if(await semanticDigest(snapshot)!==digest)throw Error('Archive observation integrity mismatch');
     const bytes=row.original?unpack(row.original):Buffer.from(JSON.stringify(snapshot));
     if(bytes.length>limit)throw Error('Snapshot too large');
@@ -74,22 +161,36 @@ export async function getObservation(directory,digest){
     return {snapshot,bytes};
   }finally{db.close();}
 }
+export async function getMessage(directory,digest,localId){
+  const db=await openStore(directory);if(!db)return null;
+  try{
+    const row=db.prepare('SELECT refs FROM observations WHERE digest=?').get(digest);if(!row)return null;
+    const ref=readChunks(db,'refs',decode(row.refs)).find(([id])=>id===localId);
+    return ref?readMessage(db,ref[1]):null;
+  }finally{db.close();}
+}
+function searchIds(db,query){
+  const needle=query.toLowerCase();if(!needle||/[\u0000\u0001]/.test(needle))return [];
+  const short=[...needle].length<3;
+  const expression=short?shortToken(needle):'"'+needle.replaceAll('"','""')+'"';
+  return db.prepare('SELECT rowid FROM '+(short?'search_short':'search_long')+' WHERE '+(short?'search_short':'search_long')+' MATCH ?').all(expression).map(r=>r.rowid);
+}
+export async function searchMessageKeys(directory,query){
+  const db=await openStore(directory);if(!db)return [];
+  try{const get=db.prepare('SELECT hash FROM messages WHERE id=?');return searchIds(db,query).map(id=>get.get(id).hash);}finally{db.close();}
+}
 export async function listObservations(directory,query=''){
   const db=await openStore(directory);if(!db)return [];
   try{
-    const needle=query.toLowerCase(),matches=new Map();
-    const rows=db.prepare(needle?'SELECT summary,refs FROM observations':'SELECT summary FROM observations').all();
-    return rows.map(row=>{
+    const needle=query.toLowerCase(),matches=new Set();
+    if(needle){
+      const ids=searchIds(db,needle),get=db.prepare('SELECT DISTINCT o.digest FROM chunk_members m JOIN observation_chunks o ON o.chunk_id=m.chunk_id WHERE m.message_id=?');
+      for(const id of ids)for(const row of get.iterate(id))matches.add(row.digest);
+    }
+    return db.prepare('SELECT digest,summary FROM observations').all().map(row=>{
       const summary=JSON.parse(row.summary);
-      const match=!needle||[summary.title,summary.source.conversationId].some(s=>s.toLowerCase().includes(needle))||JSON.parse(unpack(row.refs)).some(([id,key])=>{
-        if(id.toLowerCase().includes(needle))return true;
-        if(!matches.has(key)){
-          const m=readMessage(db,key),text=[m.providerId,m.role,m.parentProviderId??'',...m.parts.flatMap(p=>[p.kind,p.text,p.language??'',p.availability])];
-          matches.set(key,text.some(s=>s.toLowerCase().includes(needle)));
-        }
-        return matches.get(key);
-      });
-      return {...summary,storage:'sqlite',match};
+      const match=!needle||matches.has(row.digest)||[summary.title,summary.source.conversationId].some(s=>s.toLowerCase().includes(needle));
+      return {...summary,match};
     });
   }finally{db.close();}
 }
