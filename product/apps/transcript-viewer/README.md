@@ -13,6 +13,10 @@ node product/apps/transcript-viewer/src/cli.mjs ~/Transcripts
 
 Open the loopback URL printed by the command. Use the same archive directory as the [exporter](../transcript-exporter/README.md).
 
+## Live sync
+
+Keep the userscript and receiver running. Select a live conversation in the sidebar to see the current browser display while a response is generated. Live previews expire after the source stops sending updates. Only observed conversation responses enter the archive or JSON exports.
+
 ## Organize conversations
 
 Open a conversation and expand **Organize conversation**. Enter a group and comma-separated tags, then select **Save**. Filter the sidebar by group, tag, or search text. Drag the sidebar separator to resize it.

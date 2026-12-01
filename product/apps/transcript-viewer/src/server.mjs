@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
 import {attachmentReference,loadAttachment,attachBytes} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration} from '../../../packages/transcript-storage/src/archive-db.mjs';
@@ -36,7 +37,7 @@ export async function startViewer(directory,port=0){
   await initializeArchive(directory);
   const js=await (bundled??=bundle().catch(error=>{bundled=null;throw error;}));
   let current,tail=Promise.resolve(),cached=null,projectionTail=Promise.resolve(),uploadActive=false;
-  const scanner=createArchiveScanner(directory),scans=new Map();
+  const scanner=createArchiveScanner(directory),scans=new Map(),broker=createLiveBroker(directory);
   const reconcile=(query='')=>{
     if(scans.has(query))return scans.get(query);
     const result=tail.then(()=>scanner(query)).then(index=>{current=index;return index;}).finally(()=>scans.delete(query));
@@ -96,6 +97,7 @@ export async function startViewer(directory,port=0){
       if(url.pathname==='/')return send(200,'text/html; charset=utf-8',html);
       if(url.pathname==='/viewer.js')return send(200,'text/javascript; charset=utf-8',js);
       if(url.pathname==='/viewer.css')return send(200,'text/css; charset=utf-8',css);
+      if(url.pathname==='/api/events'&&req.method==='GET')return broker.subscribe(res);
       if(url.pathname==='/api/storage')return send(200,'application/json',JSON.stringify(await archiveUsage(directory)));
       if(url.pathname==='/api/list'){
         const query=url.searchParams.get('q')??'';
@@ -175,6 +177,7 @@ export async function startViewer(directory,port=0){
       return send(404,'text/plain','Not found');
     }catch{return send(500,'text/plain','Archive unavailable or changed; refresh the list');}
   });
+  server.on('close',()=>broker.close());
   server.requestTimeout=60000;
   server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});

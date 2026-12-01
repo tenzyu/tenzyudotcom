@@ -66,7 +66,11 @@ function decodeObservation(db,row){
   header.revisions=header.revisions.map(r=>({...r,paths:r.paths.map(ids=>readChunks(db,'path',ids))}));
   return {header,refs};
 }
+function createLiveTable(db){
+  db.exec("CREATE TABLE live_frames(session TEXT PRIMARY KEY,sequence INTEGER NOT NULL,conversation_id TEXT NOT NULL,changed_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,payload TEXT NOT NULL) WITHOUT ROWID; PRAGMA user_version=3;");
+}
 function migrate(db,version){
+  if(version===2){createLiveTable(db);return;}
   if(version===0){
     db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, preview BLOB); CREATE TABLE observations(digest TEXT PRIMARY KEY, summary TEXT NOT NULL, header BLOB NOT NULL, refs BLOB NOT NULL, original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL, conversation_id TEXT NOT NULL, group_name TEXT NOT NULL, tags TEXT NOT NULL, PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;');
   }else if(version===1)db.exec('ALTER TABLE messages ADD COLUMN preview BLOB;');
@@ -83,6 +87,7 @@ function migrate(db,version){
     for(;;){const row=next.get(cursor);if(!row)break;cursor=row.digest;const encoded=encodeObservation(db,row.digest,decode(row.header),decode(row.refs));db.prepare('UPDATE observations SET header=?,refs=? WHERE digest=?').run(encoded.header,encoded.refs,row.digest);}
   }
   db.exec("CREATE INDEX observation_source ON observations(json_extract(summary,'$.source.provider'),json_extract(summary,'$.source.conversationId')); CREATE TABLE prefetch_receipts(day TEXT NOT NULL,ref TEXT NOT NULL,size INTEGER NOT NULL,PRIMARY KEY(day,ref)) WITHOUT ROWID; INSERT INTO settings(key,value) VALUES ('archive-generation','1'); PRAGMA user_version=2;");
+  createLiveTable(db);
 
 }
 export function databaseBudget(){
@@ -102,14 +107,14 @@ export async function openStore(directory,{create=false}={}){
     if(create){
       db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
       const version=db.prepare('PRAGMA user_version').get().user_version;
-      if(version!==2){
+      if(version!==3){
         db.exec('BEGIN IMMEDIATE');
-        try{const current=db.prepare('PRAGMA user_version').get().user_version;if(current!==2)migrate(db,current);db.exec('COMMIT');}
+        try{const current=db.prepare('PRAGMA user_version').get().user_version;if(current!==3)migrate(db,current);db.exec('COMMIT');}
         catch(e){db.exec('ROLLBACK');throw e;}
       }
       const pages=Math.floor(databaseBudget()/db.prepare('PRAGMA page_size').get().page_size);
       db.exec('PRAGMA max_page_count='+pages);
-    }else if(db.prepare('PRAGMA user_version').get().user_version!==2)throw Error('Archive requires schema migration');
+    }else if(db.prepare('PRAGMA user_version').get().user_version!==3)throw Error('Archive requires schema migration');
     return db;
   }catch(e){db.close();throw e;}
 }

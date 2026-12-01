@@ -3,6 +3,7 @@ import {timingSafeEqual} from 'node:crypto';
 import {writeObservation,initializeArchive} from '../../../packages/transcript-storage/src/index.mjs';
 import {parseSnapshot} from '../../../packages/transcript-core/src/index.mjs';
 import {getObservation,reservePrefetch,PREFETCH_MAX_BYTES} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {putLiveFrame,LIVE_BYTES} from '../../../packages/transcript-storage/src/live.mjs';
 import {attachmentReference,attachBytes,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
 
 const MAX=32*1024*1024;
@@ -22,6 +23,15 @@ export async function startReceiver({directory,token,port=17383}){
     }
     const url=new URL(req.url,'http://'+host);
     if(url.origin!=='http://'+host)return send(403,{ok:false,error:'Forbidden'});
+    if(req.method==='POST'&&url.pathname==='/v1/live'){
+      if(req.headers['content-type']?.split(';')[0]!=='application/json')return send(415,{ok:false,error:'Unsupported content type'});
+      const chunks=[];let length=0;
+      try{
+        for await(const chunk of req){length+=chunk.length;if(length>LIVE_BYTES+2048){req.destroy();return;}chunks.push(chunk);}
+        const frame=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,length)));
+        await putLiveFrame(directory,frame);return send(200,{ok:true});
+      }catch{if(!res.destroyed)return send(400,{ok:false,error:'Live frame rejected'});return;}
+    }
     if(url.pathname==='/v1/attachments'&&['GET','POST'].includes(req.method)){
       const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
       if(!/^[a-f0-9]{64}$/.test(digest)||!/^m[0-9]+$/.test(message)||!/^\d+$/.test(part))return send(404,{ok:false,error:'Attachment reference not found'});

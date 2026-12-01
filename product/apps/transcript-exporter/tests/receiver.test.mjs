@@ -38,3 +38,19 @@ test('authorized small attachment prefetch is bound to a persisted observation',
   assert.equal((await (await fetch(url,{headers:auth})).json()).archived,true);
   assert.equal((await fetch(url.replace('part=1','part=2'),{headers:auth})).status,404);
 });
+
+test('live frames require authentication and never create archive observations',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-live-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const token='a'.repeat(64),server=await startReceiver({directory:dir,token,port:0});t.after(()=>new Promise(r=>server.close(r)));
+  const url='http://127.0.0.1:'+server.address().port+'/v1/live';
+  const frame={session:'00000000-0000-4000-8000-000000000001',sequence:1,conversationId:'00000000-0000-4000-8000-000000000009',title:'Live',generating:true,rows:[{id:'00000000-0000-4000-8000-000000000002',role:'assistant',text:'streaming'}]};
+  const send=(f,secret=token)=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(f)});
+  assert.equal((await send(frame,'b'.repeat(64))).status,403);
+  assert.equal((await send(frame)).status,200);
+  const {liveState,LIVE_TTL}=await import('../../../packages/transcript-storage/src/live.mjs');
+  assert.equal((await liveState(dir)).frames[0].rows[0].text,'streaming');
+  assert.equal((await scanArchive(dir)).groups.length,0);
+  assert.equal((await send({...frame,sequence:2,rows:[{...frame.rows[0],text:'updated'}]})).status,200);
+  await send(frame);assert.equal((await liveState(dir)).frames[0].rows[0].text,'updated');
+  assert.equal((await liveState(dir,Date.now()+LIVE_TTL+100)).frames.length,0);
+});

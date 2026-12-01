@@ -71,3 +71,19 @@ test('real loopback HTTP, on-demand load, directory updates and origin/host/path
   });
   assert.equal(hostStatus,403);
 });
+
+test('SSE sends live frames and new archive generations without rescanning JSON',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-events-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const server=await startViewer(dir),controller=new AbortController();
+  t.after(()=>{controller.abort();server.closeAllConnections();return new Promise(r=>server.close(r));});
+  const base='http://127.0.0.1:'+server.address().port;
+  const response=await fetch(base+'/api/events',{signal:controller.signal});
+  assert.equal(response.status,200);const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+  async function next(){for(;;){const end=buffer.indexOf('\n\n');if(end>=0){const event=buffer.slice(0,end);buffer=buffer.slice(end+2);if(event.startsWith('data: '))return JSON.parse(event.slice(6));continue;}const {value,done}=await reader.read();if(done)throw Error('Event stream closed');buffer+=decoder.decode(value,{stream:true});}}
+  const first=await next();assert.equal(first.frames.length,0);
+  const {putLiveFrame}=await import('../../../packages/transcript-storage/src/live.mjs');
+  await putLiveFrame(dir,{session:'00000000-0000-4000-8000-000000000001',conversationId:'00000000-0000-4000-8000-000000000009',sequence:1,title:'Live',generating:true,rows:[{id:'00000000-0000-4000-8000-000000000002',role:'assistant',text:'live text'}]});
+  const live=await next();assert.equal(live.frames[0].rows[0].text,'live text');assert.equal(live.generation,first.generation);
+  await writeObservation(dir,snapshot('1','a','Saved'));const saved=await next();assert.notEqual(saved.generation,first.generation);
+  controller.abort();
+});

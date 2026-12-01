@@ -112,6 +112,7 @@ def main():
                     const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?
                       '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
                     window.GM_xmlhttpRequest=async opts=>{
+                      if(opts.url.endsWith('/v1/live')){document.documentElement.dataset.liveFrame=opts.data;opts.onload({status:200,responseText:'{"ok":true}'});return;}
                       const snapshot=JSON.parse(opts.data),{id,exportedAt,...payload}=snapshot;
                       const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable(payload)));
                       const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
@@ -129,6 +130,7 @@ def main():
                     js("document.querySelector('[data-message-id]').append(' DOM only')")
                     time.sleep(1.4)
                     assert len(archived())==count
+                    until(lambda:'DOM only' in js("return document.documentElement.dataset.liveFrame || ''"),"live preview updated")
                     until(lambda:js("return document.documentElement.dataset.pendingCount==='0'"),"outbox acknowledgement")
                     print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass"}))
                 except Exception:

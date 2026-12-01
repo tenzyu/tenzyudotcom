@@ -5,6 +5,7 @@ import {acquireHistory} from './acquire.mjs';
 import {CAPTURE_EVENT,READY_EVENT} from './page-observer.mjs';
 import {createAttachmentPrefetcher,findAttachmentCandidates} from './attachment-prefetch.mjs';
 import {createMessageJump,discoverRevision} from './source-navigation.mjs';
+import {createLivePublisher} from './live-sync.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
@@ -30,6 +31,9 @@ if(!GM_info.isIncognito){
     }
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
+  let liveStatus='Not connected';
+  const publishLive=createLivePublisher({request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
+  setInterval(()=>{void publishLive();},750);
   let flushing=null,attachmentStatus='No eligible attachment',revisionStatus='No observed revision anchor';
   const jump=createMessageJump();
   const prefetch=createAttachmentPrefetcher({request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:text=>{attachmentStatus=text;}});
@@ -118,6 +122,7 @@ if(!GM_info.isIncognito){
     const pending=await outbox.count();
     alert([
       'Transcript Archive 0.4.0',
+      'Live sync: '+liveStatus,
       'Attachment prefetch: '+attachmentStatus,
       'Revision discovery: '+revisionStatus,
       'Conversation route: '+(route?'recognized':'not recognized'),

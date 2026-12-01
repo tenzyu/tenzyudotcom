@@ -108,13 +108,31 @@ function App(){
   useLayoutEffect(()=>{shell.current?.style.setProperty('--sidebar-width',sidebarWidth+'px');},[sidebarWidth]);
   const signature=group?JSON.stringify(group.snapshots):'';
   const groupRef=useRef(group);groupRef.current=group;
+  const [liveFrames,setLiveFrames]=useState([]),[liveChoice,setLiveChoice]=useState(null),[syncConnected,setSyncConnected]=useState(false);
   const modelRef=useRef(model);modelRef.current=model;
   const inspect=(title,data)=>setInspection({title,text:typeof data==='string'?data:JSON.stringify(data,null,2)});
-  function choose(g){if(key(g)===selected)return;setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
+  function choose(g){setLiveChoice(null);if(key(g)===selected)return;setSelected(key(g));setModel(null);setError('');setLoading(true);setPath('merged');setFilter('all');setFind('');setExpanded(false);setLimit(60);follow.current=true;}
   useEffect(()=>{
-    let live=true,timer,generation=null;
-    async function poll(){try{const d=await json('/api/list'+(generation===null?'':'?since='+encodeURIComponent(generation)));if(live&&!d.unchanged){generation=d.generation;setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}}catch(e){if(live)setIndexError(e.message)}finally{if(live)timer=setTimeout(poll,2000)}}
-    void poll();return()=>{live=false;clearTimeout(timer)};
+    let live=true,generation=null,loadingList=false,wanted=null;
+    const stream=new EventSource('/api/events');
+    async function reconcileList(){
+      if(loadingList)return;loadingList=true;
+      try{
+        while(live&&wanted!==generation){
+          const target=wanted;
+          const d=await json('/api/list'+(generation===null?'':'?since='+encodeURIComponent(generation)));
+          if(!live)return;
+          generation=d.generation;
+          if(!d.unchanged){setGroups(old=>JSON.stringify(old)===JSON.stringify(d.groups)?old:d.groups);setInvalid(d.invalidFiles);setReady(true);setIndexError('');setSelected(old=>old&&d.groups.some(g=>key(g)===old)?old:(d.groups[0]?key(d.groups[0]):null));}
+          if(wanted===target)wanted=generation;
+        }
+      }catch(e){if(live)setIndexError(e.message)}
+      finally{loadingList=false;}
+    }
+    stream.onopen=()=>{if(live)setSyncConnected(true);};
+    stream.onmessage=event=>{if(!live)return;const state=JSON.parse(event.data);setLiveFrames(old=>JSON.stringify(old)===JSON.stringify(state.frames)?old:state.frames);wanted=state.generation;void reconcileList();};
+    stream.onerror=()=>{if(live)setSyncConnected(false);};
+    return()=>{live=false;stream.close();};
   },[]);
   useEffect(()=>{
     let live=true;
@@ -145,8 +163,9 @@ function App(){
     return()=>{live=false};
   },[threadQuery,signature]);
   const rows=useMemo(()=>timelineRows(entries,{filter,query:find,matches:threadMatches?.query===find.trim()?threadMatches.keys:null}),[entries,filter,find,threadMatches]);
+  const liveFrame=liveFrames.find(f=>f.conversationId===liveChoice)||(!liveChoice&&path==='merged'?liveFrames.find(f=>f.conversationId===group?.source.conversationId)||(!group?liveFrames[0]:null):null);
   const visible=rows.slice(Math.max(0,rows.length-limit));
-  useLayoutEffect(()=>{const el=viewport.current;if(!el)return;if(prepend.current!=null){el.scrollTop=el.scrollHeight-prepend.current.height+prepend.current.top;prepend.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[rows,limit,selected]);
+  useLayoutEffect(()=>{const el=viewport.current;if(!el)return;if(prepend.current!=null){el.scrollTop=el.scrollHeight-prepend.current.height+prepend.current.top;prepend.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[rows,limit,selected,liveFrame]);
   const displayed=groups.filter(g=>{
     const label=labels.get(key(g));
     return (!matches||matches.has(key(g)))&&(!groupFilter||(groupFilter==='ungrouped'?!label?.group:'group:'+label?.group===groupFilter))&&(!tagFilter||label?.tags.includes(tagFilter));
@@ -160,8 +179,9 @@ function App(){
     {sidebar&&<aside className="sidebar"><div className="brand"><span className="brand-icon"><Archive size={19}/></span><div><strong>Transcript Archive</strong><small>Local workspace</small></div><IconButton icon={PanelLeft} label="Hide sidebar" onClick={()=>setSidebar(false)}/></div>
       <label className="search"><Search size={16}/><input aria-label="Search archive" placeholder="Search conversations…" value={query} maxLength={256} onChange={e=>setQuery(e.target.value)}/>{query&&<IconButton icon={X} label="Clear search" onClick={()=>setQuery('')}/>}</label>
       <div className="archive-filters"><select aria-label="Filter by group" value={groupFilter} onChange={e=>setGroupFilter(e.target.value)}><option value="">All groups</option><option value="ungrouped">Ungrouped</option>{groupNames.map(name=><option key={name} value={'group:'+name}>{name}</option>)}</select><select aria-label="Filter by tag" value={tagFilter} onChange={e=>setTagFilter(e.target.value)}><option value="">All tags</option>{tags.map(tag=><option key={tag}>{tag}</option>)}</select></div>
+      {liveFrames.length>0&&<div className="live-list"><div className="sidebar-heading">Live conversations <span>{liveFrames.length}</span></div>{liveFrames.map(f=><button key={f.conversationId} className={"thread "+(liveFrame?.conversationId===f.conversationId?"selected":"")} onClick={()=>{const g=groups.find(g=>g.source.conversationId===f.conversationId);if(g)choose(g);setLiveChoice(f.conversationId);follow.current=true;}}><Activity size={15}/><span><strong>{f.title||"Live conversation"}</strong><small>{f.generating?"Generating":"Connected"}</small></span></button>)}</div>}
       <div className="sidebar-heading">Conversations <span>{displayed.length}</span></div><nav aria-label="Conversations">{sections.map(([name,items])=><details key={name} className="conversation-group" open><summary>{name||'Ungrouped'} <span>{items.length}</span></summary>{items.map((g,i)=><React.Fragment key={key(g)}>{(i===0||localDate(items[i-1].snapshots[0].sortTime)!==localDate(g.snapshots[0].sortTime))&&<div className="date-label">{localDate(g.snapshots[0].sortTime)}</div>}<button className={'thread '+(selected===key(g)?'selected':'')} onClick={()=>choose(g)} aria-current={selected===key(g)?'page':undefined}><MessageSquare size={15}/><span><strong>{g.snapshots[0].title||'Untitled'}</strong><small>{date(g.snapshots[0].sortTime)} · {g.snapshots.length} {g.snapshots.length===1?'version':'versions'}</small>{labels.get(key(g))?.tags.length>0&&<small className="thread-tags">{labels.get(key(g)).tags.join(' · ')}</small>}</span></button></React.Fragment>)}</details>)}{ready&&!displayed.length&&<p className="empty-small">No matching conversations.</p>}</nav>
-      <footer className="sidebar-footer"><span className="live-dot"/>{indexError?'Index unavailable':'Local · Auto-sync'}<span>{invalid?invalid+' unreadable':''}</span><button className="action" onClick={async()=>{try{inspect('Archive storage usage (bytes)',await json('/api/storage'));}catch(e){setIndexError(e.message)}}}>Storage</button></footer></aside>}
+      <footer className="sidebar-footer"><span className="live-dot"/>{indexError?'Index unavailable':syncConnected?'Local · LiveSync':'Local · Reconnecting'}<span>{invalid?invalid+' unreadable':''}</span><button className="action" onClick={async()=>{try{inspect('Archive storage usage (bytes)',await json('/api/storage'));}catch(e){setIndexError(e.message)}}}>Storage</button></footer></aside>}
     {sidebar&&<div className="sidebar-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={650} aria-valuenow={sidebarWidth} tabIndex={0} onPointerDown={e=>{if(e.button!==0)return;dragging.current=true;e.currentTarget.setPointerCapture(e.pointerId);}} onPointerMove={e=>{if(dragging.current)changeWidth(e.clientX-shell.current.getBoundingClientRect().left);}} onPointerUp={e=>{if(dragging.current){dragging.current=false;persistWidth();}}} onPointerCancel={()=>{dragging.current=false;}} onKeyDown={e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();changeWidth(e.key==='Home'?180:e.key==='End'?650:widthRef.current+(e.key==='ArrowLeft'?-16:16));persistWidth();}}/>}
     <main className="workspace"><header className="topbar">{!sidebar&&<IconButton icon={PanelLeft} label="Show sidebar" onClick={()=>setSidebar(true)}/>}<div className="title-block"><h1>{data?.title||group?.snapshots[0]?.title||'Transcript Archive'}</h1><small>{group?group.snapshots.length+' observations · '+(coverage?.activePath==='observed-complete'?'Observed complete':'Partial history'):'Read-only conversation history'}</small></div><div className="top-actions">{originalURL(group?.source)&&<a href={originalURL(group.source)} target="_blank" rel="noreferrer" className="action" title="Open in ChatGPT"><ExternalLink size={15}/><span>Original</span></a>}<IconButton icon={Braces} label="Inspect archive JSON" disabled={!digest} onClick={()=>original(false)}/><IconButton icon={Download} label="Download original JSON" disabled={!digest} onClick={()=>original(true)}/></div></header>
     {group&&<OrganizationEditor key={selected+JSON.stringify(labels.get(selected)??null)} source={group.source} label={labels.get(selected)} onSave={saveOrganization}/>}
@@ -169,13 +189,14 @@ function App(){
     <div ref={viewport} className="viewport" onScroll={e=>{const el=e.currentTarget,near=el.scrollHeight-el.scrollTop-el.clientHeight<100;follow.current=near;setAtEnd(near);}}>
       {indexError&&<p className="notice">{indexError}</p>}
       {error&&<div className="empty"><AlertCircle size={24}/><h2>Cannot load merged conversation</h2><p>{error}</p>{group?.snapshots.map(s=><button key={s.digest} className="quiet" onClick={()=>openOriginal(s.digest)}>Open original · {date(s.exportedAt)}</button>)}</div>}
-      {!data&&!error&&<div className="empty"><Archive size={32}/><h2>{loading||!ready?'Loading archive…':'Select a conversation'}</h2><p>Open a chat in ChatGPT to add it to your local archive.</p></div>}
-      {data&&!error&&<div className="timeline"><div className="timeline-note"><Clock size={14}/><span>{chosen?'Original observation':'Merged observations'} · {entries.length} events · {coverage?.revisions??'unknown'} revisions · assets {coverage?.assets??'unknown'}</span></div>
+      {!data&&!error&&!liveFrame&&<div className="empty"><Archive size={32}/><h2>{loading||!ready?'Loading archive…':'Select a conversation'}</h2><p>Open a chat in ChatGPT to add it to your local archive.</p></div>}
+      {data&&!error&&(!liveChoice||group?.source.conversationId===liveChoice)&&<div className="timeline"><div className="timeline-note"><Clock size={14}/><span>{chosen?'Original observation':'Merged observations'} · {entries.length} events · {coverage?.revisions??'unknown'} revisions · assets {coverage?.assets??'unknown'}</span></div>
       {visible.length<rows.length&&<button className="load-more" onClick={()=>{const el=viewport.current;prepend.current={height:el.scrollHeight,top:el.scrollTop};setLimit(n=>n+60)}}>Load older · {rows.length-visible.length} more rows</button>}
       {!visible.length&&<div className="empty-small">No matching events.</div>}
       {visible.map(row=>row.kind==='tools'?<WorkGroup key={row.id} row={row} source={group?.source} inspect={inspect} expanded={expanded}/>:row.kind==='activity'?<div key={row.id} className="narration"><Activity size={15}/><div><Parts entry={row.entries[0]} source={group?.source} inspect={inspect}/><IconButton icon={Braces} label="Activity JSON" onClick={()=>inspect('Activity',row.entries[0])}/></div></div>:<Message key={row.id} entry={row.entries[0]} source={group?.source} inspect={inspect}/>)}
       <div className="end-note">{visible.length} of {rows.length} rows · Source order preserved</div></div>}
-    </div>{data&&!atEnd&&<button className="jump" onClick={()=>{follow.current=true;viewport.current.scrollTop=viewport.current.scrollHeight}}><ArrowDown size={16}/> Latest</button>}</main>
+    {liveFrame&&<section className="live-preview"><header><Activity size={16}/><strong>{liveFrame.title||"Live conversation"}</strong><span>{liveFrame.generating?"Generating…":"Live preview"}</span></header><p>Current browser display. Not part of the saved archive.</p>{liveFrame.rows.map(row=><div className="live-row" key={row.id}><strong>{row.role==="user"?"You":"Assistant"}</strong><div>{row.text}</div></div>)}</section>}
+    </div>{(data||liveFrame)&&!atEnd&&<button className="jump" onClick={()=>{follow.current=true;viewport.current.scrollTop=viewport.current.scrollHeight}}><ArrowDown size={16}/> Latest</button>}</main>
     <Inspector value={inspection} onClose={()=>setInspection(null)}/></div>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
