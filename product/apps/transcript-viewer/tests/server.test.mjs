@@ -94,3 +94,35 @@ test('SSE sends live frames and new archive generations without rescanning JSON'
   await writeObservation(dir,snapshot('1','a','Saved'));const saved=await next();assert.notEqual(saved.generation,first.generation);
   controller.abort();
 });
+
+test('merged HTTP projection recovers older ancestry across branch switches and incremental appends',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-ancestry-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  function observation(id,ids,day,coverage='partial'){
+    const s=snapshot(id,'ancestry','Ancestry');
+    s.exportedAt='2026-01-'+String(day).padStart(2,'0')+'T00:00:00Z';
+    s.capture.method='observed-network';s.capture.rawRecordCount=ids.length;
+    s.coverage.activePath=coverage;
+    s.messages=Object.fromEntries(ids.map((providerId,i)=>['m'+i,{...s.messages.m0,providerId,parts:[{...s.messages.m0.parts[0],text:providerId}]}]));
+    s.activePath=Object.keys(s.messages);return s;
+  }
+  const initial=observation('a',['root','a','b','old-branch'],1,'observed-complete');
+  const first=await writeObservation(dir,initial);
+  const server=await startViewer(dir);
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port;
+  async function active(){
+    const response=await fetch(base+'/api/conversation?provider=test&id=ancestry');assert.equal(response.status,200);
+    const m=await response.json();return m.active.map(id=>m.entities.find(e=>e.id===id).message.providerId);
+  }
+  assert.deepEqual(await active(),['root','a','b','old-branch']);
+  await writeObservation(dir,observation('b',['b','new-branch'],2));
+  assert.deepEqual(await active(),['root','a','b','new-branch']);
+  await writeObservation(dir,observation('c',['disconnected'],3));
+  assert.deepEqual(await active(),['disconnected']);
+  const latest=observation('d',['new-branch','tail'],4);
+  const last=await writeObservation(dir,latest);
+  assert.deepEqual(await active(),['root','a','b','new-branch','tail']);
+  assert.deepEqual(await (await fetch(base+'/api/archive?id='+first.digest)).json(),initial);
+  assert.deepEqual(await (await fetch(base+'/api/archive?id='+last.digest)).json(),latest);
+});

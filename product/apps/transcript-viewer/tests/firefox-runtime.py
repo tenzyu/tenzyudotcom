@@ -233,7 +233,19 @@ def main():
             until(lambda:js("return document.querySelector('.sidebar').getBoundingClientRect().width")>old,"sidebar width persisted")
             until(lambda:js("return document.querySelector('.favorites .thread')?.textContent.includes('Fixture thread')"),"favorite persisted")
             until(lambda:js("return document.querySelector('.presentation-artifact')?.textContent.includes('README.md')"),"presentation persisted")
-            print(json.dumps({"organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
+            # Partial GET after a branch change must keep the archived common
+            # ancestry and replace the superseded branch, also after reload.
+            partial={**updated,"id":"partial-branch","exportedAt":"2026-01-07T00:00:00.000Z","updatedAt":"2026-01-07T00:00:00.000Z","coverage":{**updated["coverage"],"activePath":"partial"},"activePath":["m7","m8"],"messages":{k:updated["messages"][k] for k in ["m7","m8"]}}
+            for i,role,text in [(11,"user","Replacement branch prompt"),(12,"assistant","Replacement branch answer")]:
+                m=msg(role,part("markdown",text));m["providerId"]=str(i);partial["messages"]["m"+str(i)]=m;partial["activePath"].append("m"+str(i))
+            partial["capture"]={**partial["capture"],"rawRecordCount":len(partial["activePath"])}
+            ingest(partial)
+            until(lambda:js("return document.querySelector('.timeline')?.textContent.includes('Replacement branch answer')"),"partial branch rendered")
+            assert js("const t=document.querySelector('.timeline').textContent;return t.includes('Fixture prompt') && t.includes('Fixture answer') && !t.includes('test5 正常受信。')")
+            request("POST",session+"/url",{"url":url})
+            until(lambda:js("const t=document.querySelector('.timeline')?.textContent;return t?.includes('Replacement branch answer') && t.includes('Fixture prompt')"),"recovered ancestry survives viewer reload")
+            assert js("return !document.querySelector('.timeline').textContent.includes('test5 正常受信。')")
+            print(json.dumps({"mergedAncestry":"pass","organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
         finally:
             if session:
                 try:request("DELETE",session)

@@ -66,3 +66,88 @@ test('a delayed GET prefix cannot erase a committed stream suffix',()=>{
   const stale=observed('c',['1'],['old'],'2026-01-03','observed-complete');
   const m=merge([a,b,stale]);assert.deepEqual(m.active.map(id=>m.entities.find(e=>e.id===id).message.providerId),['1','2']);
 });
+
+const idsOf=m=>m.active.map(id=>m.entities.find(e=>e.id===id).message.providerId);
+const window=(digest,ids,day,coverage='partial')=>observed(digest,ids,ids,'2026-01-'+String(day).padStart(2,'0'),coverage);
+const stream=(digest,ids,day)=>{const s=window(digest,ids,day);s.snapshot.capture.method='observed-stream';return s;};
+
+test('a partial branch keeps the observed common ancestry, not the superseded suffix',()=>{
+  const a=window('a',['root','u1','a1','old-u','old-a'],1,'observed-complete');
+  const b=window('b',['u1','a1','new-u','new-a'],2);
+  const m=merge([a,b]);
+  assert.deepEqual(idsOf(m),['root','u1','a1','new-u','new-a']);
+  assert.deepEqual(m.paths[0].ids.map(id=>m.entities.find(e=>e.id===id).message.providerId),['root','u1','a1','old-u','old-a']);
+});
+
+test('revisiting an archived branch recovers ancestry across all observations, not just the current path',()=>{
+  const a=window('a',['root','a','b'],1,'observed-complete');
+  const b=window('b',['b','c','d'],2);
+  const disconnected=window('c',['elsewhere'],3);
+  const latest=window('d',['d','e'],4);
+  assert.deepEqual(idsOf(merge([a,b,disconnected,latest])),['root','a','b','c','d','e']);
+});
+
+test('a short partial GET does not drop the prefix or a newer committed stream suffix',()=>{
+  const a=window('a',['root','a','b','c'],1,'observed-complete');
+  const b=stream('b',['u','reply'],2);
+  const c=window('c',['b','c'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),['root','a','b','c','u','reply']);
+});
+
+test('network tool activity can refine sparse stream chronology without losing earlier messages',()=>{
+  const a=window('a',['root','a'],1,'observed-complete');
+  const b=stream('b',['u','reply'],2);
+  const c=stream('c',['next-u','next-a'],3);
+  const d=window('d',['u','tool','reply','next-u','tool2','next-a'],4);
+  assert.deepEqual(idsOf(merge([a,b,c,d])),['root','a','u','tool','reply','next-u','tool2','next-a']);
+});
+
+test('a known direct parent can bridge disjoint windows; an unknown parent cannot',()=>{
+  const a=window('a',['root','a'],1,'observed-complete');
+  const b=window('b',['b','c'],2);b.snapshot.messages.m0.parentProviderId='a';
+  assert.deepEqual(idsOf(merge([a,b])),['root','a','b','c']);
+  b.snapshot.messages.m0.parentProviderId='missing';
+  assert.deepEqual(idsOf(merge([a,b])),['b','c']);
+});
+
+test('conflicting predecessor evidence stops reconstruction rather than fabricating a branch',()=>{
+  const a=window('a',['root','a','shared'],1,'observed-complete');
+  const b=window('b',['other','shared'],2);
+  const c=window('c',['shared','tail'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),['shared','tail']);
+});
+
+test('network root evidence overrides stream chronology and complete observations replace branches',()=>{
+  const a=window('a',['root','a'],1,'observed-complete');
+  const b=stream('b',['new-root','new-a'],2);
+  const c=window('c',['new-root','new-a'],3,'observed-complete');
+  const d=window('d',['new-a','tail'],4);
+  assert.deepEqual(idsOf(merge([a,b,c,d])),['new-root','new-a','tail']);
+});
+
+test('a predecessor cycle does not duplicate messages or invent a prefix',()=>{
+  const a=window('a',['x','y'],1);
+  const b=window('b',['y','x','z'],2);
+  const c=window('c',['z','tail'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),['z','tail']);
+});
+
+test('revisions are retained but not used as active-path ancestry',()=>{
+  const a=window('a',['root','a'],1,'observed-complete');
+  a.snapshot.messages.r1={providerId:'revision-root',role:'user',parts:[]};
+  a.snapshot.messages.r2={providerId:'shared',role:'user',parts:[]};
+  a.snapshot.revisions=[{anchorMessageId:'m0',paths:[['r1','r2']]}];
+  const b=window('b',['shared','tail'],2);
+  const m=merge([a,b]);
+  assert.deepEqual(idsOf(m),['shared','tail']);assert.equal(m.paths.length,3);
+});
+
+test('historical recovery uses the latest observed payload and preserves original versions',()=>{
+  const a=window('a',['root','a','b'],1,'observed-complete');
+  const b=window('b',['a','b'],2);b.snapshot.messages.m0.parts[0].text='updated';
+  const c=window('c',['b','c'],3);
+  const m=merge([a,b,c]);
+  const text=id=>m.entities.find(e=>e.id===id).message.parts[0].text;
+  assert.deepEqual(m.active.map(text),['root','updated','b','c']);
+  assert.deepEqual(m.paths[0].ids.map(text),['root','a','b']);
+});
