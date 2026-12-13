@@ -8,8 +8,9 @@ import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
+import {serializeMergedExport} from './merged-export.mjs';
 import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../../../packages/transcript-storage/src/attachments.mjs';
-import {getOrganization,setOrganization,getObservation,getMessage,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
+import {getOrganization,setOrganization,getObservation,getMessage,readMessagePayloads,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {listRenderedEvidence} from '../../../packages/transcript-storage/src/rendered-evidence.mjs';
 import {presentationContext,loadPresentation} from '../../../packages/transcript-storage/src/presentation-store.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
@@ -56,13 +57,14 @@ export async function startViewer(directory,port=0,{progress}={}){
     scans.set(query,result);tail=result.catch(()=>{});
     return result;
   };
-  function project(index,group){
+  function project(index,group,download=false){
     const work=projectionTail.then(async()=>{
       const ordered=[...group.snapshots].sort((a,b)=>Date.parse(a.exportedAt)-Date.parse(b.exportedAt)||a.digest.localeCompare(b.digest));
       const keys=ordered.map(s=>JSON.stringify([s.digest,s.exportedAt]));
       const identity=JSON.stringify(group.source);
       const reusable=cached?.identity===identity&&cached.keys.length<=keys.length&&cached.keys.every((key,i)=>key===keys[i]);
-      if(reusable&&cached.keys.length===keys.length)return cached.body;
+      const exportBody=projection=>serializeMergedExport(projection.value(),ordered,keys=>readMessagePayloads(index.root,keys));
+      if(reusable&&cached.keys.length===keys.length)return download?exportBody(cached.projection):cached.body;
       const projection=reusable?cached.projection:createConversationProjection();
       const offset=reusable?cached.keys.length:0;
       cached=null;
@@ -74,7 +76,7 @@ export async function startViewer(directory,port=0,{progress}={}){
       const body=JSON.stringify(projection.value());
       if(Buffer.byteLength(body)>128*1024*1024)throw new ProjectionLimit('Conversation exceeds merge budget');
       if(Buffer.byteLength(body)<=32*1024*1024)cached={identity,keys,projection,body};
-      return body;
+      return download?exportBody(projection):body;
     });
     projectionTail=work.catch(()=>{});
     return work;
@@ -191,15 +193,18 @@ export async function startViewer(directory,port=0,{progress}={}){
         const type=url.searchParams.get('view')==='1'&&inlineType(reference.mime);
         return send(200,type||'application/octet-stream',bytes,{'Content-Disposition':type?'inline':'attachment'});
       }
-      if(url.pathname==='/api/conversation'){
+      if(['/api/conversation','/api/conversation/export'].includes(url.pathname)){
         const provider=url.searchParams.get('provider'),id=url.searchParams.get('id');
         if(!provider||!id)return send(404,'text/plain','Not found');
         const index=await scanner('',{provider,conversationId:id});
         const group=index.groups[0];
         if(!group)return send(404,'text/plain','Not found');
-        try{return send(200,'application/json',await project(index,group));}
-        catch(error){
-          if(error instanceof ProjectionLimit)return send(413,'text/plain','Conversation exceeds merge budget; select an original archive');
+        const download=url.pathname==='/api/conversation/export';
+        try{
+          const body=await project(index,group,download);
+          return send(200,'application/json',body,download?{'Content-Disposition':'attachment; filename="conversation-merged.json"'}:{});
+        }catch(error){
+          if(error instanceof ProjectionLimit)return send(413,'text/plain',download?'Merged JSON exceeds export budget; no partial file was produced':'Conversation exceeds merge budget; select an original archive');
           throw error;
         }
       }

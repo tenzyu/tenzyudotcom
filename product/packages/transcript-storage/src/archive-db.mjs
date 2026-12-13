@@ -185,11 +185,25 @@ export async function writeObservation(directory,snapshot,{originalBytes=null}={
     }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
   }finally{db.close();}
 }
-function readMessage(db,key){
-  const row=db.prepare('SELECT hash,payload FROM messages WHERE id=?').get(key);
+function verifiedMessageBytes(row){
   if(!row)throw Error('Missing archive message');
   const bytes=unpack(row.payload);if(hash(bytes)!==row.hash)throw Error('Archive message integrity mismatch');
-  return JSON.parse(bytes.toString());
+  return bytes;
+}
+function readMessage(db,key){
+  return JSON.parse(verifiedMessageBytes(db.prepare('SELECT hash,payload FROM messages WHERE id=?').get(key)).toString());
+}
+
+// Internal content-addressed reader: a projection supplies keys from the archive,
+// never from an HTTP client. One indexed lookup per selected event, no repeated
+// observation decoding or hydration of discarded branches.
+export async function* readMessagePayloads(directory,keys){
+  const db=await openStore(directory);
+  if(!db)throw Error('Archive unavailable');
+  try{
+    const get=db.prepare('SELECT hash,payload FROM messages WHERE hash=?');
+    for(const key of keys)yield verifiedMessageBytes(get.get(key));
+  }finally{db.close();}
 }
 export async function getObservation(directory,digest,{preview=false}={}){
   const db=await openStore(directory);if(!db)return null;

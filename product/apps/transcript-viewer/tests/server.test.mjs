@@ -126,3 +126,49 @@ test('merged HTTP projection recovers older ancestry across branch switches and 
   assert.deepEqual(await (await fetch(base+'/api/archive?id='+first.digest)).json(),initial);
   assert.deepEqual(await (await fetch(base+'/api/archive?id='+last.digest)).json(),latest);
 });
+
+test('merged JSON download uses the durable active path and full content-addressed payloads',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-merged-export-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  function observation(id,ids,day,coverage='partial'){
+    const s=snapshot(id,'export','Merged export');
+    s.exportedAt='2026-01-'+String(day).padStart(2,'0')+'T00:00:00Z';
+    s.capture.method='observed-network';s.capture.rawRecordCount=ids.length;s.coverage.activePath=coverage;
+    s.messages=Object.fromEntries(ids.map((providerId,i)=>['m'+i,{...s.messages.m0,providerId,parts:[{...s.messages.m0.parts[0],text:providerId}]}]));
+    s.activePath=Object.keys(s.messages);return s;
+  }
+  const first=observation('a',['root','tool','anchor','old'],1,'observed-complete');
+  first.messages.m1.role='tool';
+  first.messages.m1.parts[0].kind='tool-result';
+  first.messages.m1.parts[0].text=JSON.stringify({tool:'fixture',text:'payload 日本語\n'+ 'long result '.repeat(1024),omitted:false});
+  const saved=await writeObservation(dir,first);
+  const server=await startViewer(dir);
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const query='?provider=test&id=export';
+  const preview=()=>fetch(base+'/api/conversation'+query).then(r=>r.json());
+  await preview();
+  const latest=observation('b',['anchor','tail'],2);
+  latest.messages.m0.parts[0].text='updated anchor';
+  await writeObservation(dir,latest);
+  const view=await preview();
+  const response=await fetch(base+'/api/conversation/export'+query);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-disposition'),/^attachment;/);
+  const result=await response.json();
+  assert.equal(result.format,'merged-conversation');
+  assert.equal(result.coverage.activePath,'partial');
+  assert.deepEqual(result.activePath.map(id=>result.messages[id].providerId),['root','tool','anchor','tail']);
+  assert.deepEqual(result.activePath.map(id=>result.messages[id].providerId),view.active.map(id=>view.entities.find(e=>e.id===id).message.providerId));
+  assert.deepEqual(result.messages.m1,first.messages.m1);
+  assert.equal(result.messages.m2.parts[0].text,'updated anchor');
+  assert.deepEqual(result.provenance.m1,{digest:saved.digest,messageId:'m1'});
+  assert.equal((await fetch(base+'/api/conversation/export?provider=test&id=missing')).status,404);
+  assert.equal((await fetch(base+'/api/conversation/export'+query,{headers:{origin:'https://evil.invalid'}})).status,403);
+  assert.equal(await (await fetch(base+'/api/archive?id='+saved.digest)).text(),JSON.stringify(first));
+  // Repeated export after a cached preview remains current, including stream suffixes.
+  const stream=observation('c',['tail','stream'],3);stream.capture.method='observed-stream';
+  await writeObservation(dir,stream);
+  const next=await (await fetch(base+'/api/conversation/export'+query)).json();
+  assert.deepEqual(next.activePath.map(id=>next.messages[id].providerId),['root','tool','anchor','tail','stream']);
+});

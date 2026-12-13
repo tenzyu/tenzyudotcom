@@ -47,6 +47,7 @@ def fixture(updated=False):
 def main():
     with tempfile.TemporaryDirectory(prefix="transcript-viewer-") as tmp:
         tmp=Path(tmp)
+        downloads=tmp/"downloads";downloads.mkdir()
         def ingest(data):
             subprocess.run(["node","--input-type=module","-e",
                 "import {writeObservation} from './product/packages/transcript-storage/src/index.mjs'; await writeObservation(process.argv[1],JSON.parse(process.argv[2]));",
@@ -67,7 +68,7 @@ def main():
             url=server.stdout.readline().strip()
             assert url.startswith("http://127.0.0.1:"),url
             until(ready,"geckodriver not ready")
-            created=request("POST","/session",{"capabilities":{"alwaysMatch":{"browserName":"firefox","moz:firefoxOptions":{"args":["-headless"],"prefs":{"network.proxy.type":0}}}}})
+            created=request("POST","/session",{"capabilities":{"alwaysMatch":{"browserName":"firefox","moz:firefoxOptions":{"args":["-headless"],"prefs":{"network.proxy.type":0,"browser.download.folderList":2,"browser.download.dir":str(downloads),"browser.helperApps.neverAsk.saveToDisk":"application/json","browser.download.useDownloadDir":True,"browser.download.always_ask_before_handling_new_types":False}}}}})
             session="/session/"+created["sessionId"]
             request("POST",session+"/window/rect",{"width":1366,"height":768})
             request("POST",session+"/url",{"url":url})
@@ -245,7 +246,23 @@ def main():
             request("POST",session+"/url",{"url":url})
             until(lambda:js("const t=document.querySelector('.timeline')?.textContent;return t?.includes('Replacement branch answer') && t.includes('Fixture prompt')"),"recovered ancestry survives viewer reload")
             assert js("return !document.querySelector('.timeline').textContent.includes('test5 正常受信。')")
-            print(json.dumps({"mergedAncestry":"pass","organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
+            # Select an original partial observation and a reading filter. The
+            # primary download still exports the durable Merged view with tools.
+            js("const p=document.querySelector('[aria-label=\"Conversation path\"]');p.value=p.options[p.options.length-1].value;p.dispatchEvent(new Event('change',{bubbles:true}))")
+            until(lambda:js("return !document.querySelector('.timeline')?.textContent.includes('Fixture prompt')"),"original partial path selected")
+            js("Array.from(document.querySelectorAll('.filter-tabs button')).find(b=>b.textContent==='Reading').click()")
+            js("document.querySelector('[aria-label=\"Download merged JSON\"]').click()")
+            output=downloads/(CID+"-merged.json")
+            until(lambda:output.is_file() and output.stat().st_size>0 and not list(downloads.glob("*.part")),"merged JSON browser download")
+            result=json.loads(output.read_text())
+            assert result["format"]=="merged-conversation"
+            events=[result["messages"][key] for key in result["activePath"]]
+            assert events[0]["parts"][0]["text"].startswith("Fixture prompt")
+            assert events[-1]["parts"][0]["text"]=="Replacement branch answer"
+            assert any(p["kind"]=="tool-result" and json.loads(p["text"])["text"]=="Fixture result" for m in events for p in m["parts"])
+            assert all("lazy" not in p for m in events for p in m["parts"])
+            assert not any(m["providerId"] in ["9","10"] for m in events)
+            print(json.dumps({"mergedExport":"pass","mergedAncestry":"pass","organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
         finally:
             if session:
                 try:request("DELETE",session)
