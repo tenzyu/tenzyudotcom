@@ -23,7 +23,7 @@ if(!/^[a-f0-9]{64}$/.test(token))throw new Error('Invalid receiver token');
 if(arg==='--init-token')console.log(token);
 else{
   const listenFd=inheritedListener();
-  const idleMs=listenFd===null?0:Number(process.env.TRANSCRIPT_RECEIVER_IDLE_MS??'30000');
+  const idleMs=listenFd===null?0:Number(process.env.TRANSCRIPT_RECEIVER_IDLE_MS??'5000');
   if(listenFd!==null&&(!Number.isSafeInteger(idleMs)||idleMs<1||idleMs>2147483647))
     throw new Error('Invalid activated receiver idle timeout');
   const server=await startReceiver({directory:resolve(arg),token,listenFd,idleMs});

@@ -23,7 +23,7 @@ Use Node.js 22.13 or later, Bun, a userscript manager, and a Linux systemd user 
 
    Keep the token private. Do not expose the receiver outside loopback.
    Only the user socket is enabled at boot. A queued connection starts Node;
-   it exits after 30 seconds without open connections or in-flight requests.
+   it exits after 5 seconds without open connections or in-flight requests.
    The socket remains listening. Close active ChatGPT tabs before invoking
    the installer to migrate a previous eager service. The installer preserves
    the archive and token and attempts to restore the previous unit files and
@@ -40,22 +40,33 @@ server at the next request. Do not stop the socket during normal updates.
 systemctl --user stop transcript-receiver.service
 ```
 
-On NixOS, rerun the service installer if the Node executable path changes.
-A static service is expected; only the socket is enabled.
+To migrate an existing eager installation or update the Node path on NixOS,
+close ChatGPT tabs and run (without sudo):
 
-For a shorter idle timeout, set a user service drop-in (milliseconds):
+```sh
+node product/apps/transcript-exporter/scripts/install-receiver-service.mjs
+```
+
+With no directory argument the installer recovers the archive path from
+its previous unmodified unit, verifies the loaded unit and directory, and
+preserves the token. If the unit has drop-ins/local modifications or no
+existing archive, pass the intended existing directory explicitly. A static
+service is expected; only the socket is enabled.
+
+To keep Node warm for longer, set a user service drop-in (milliseconds):
 
 ```ini
 [Service]
-Environment=TRANSCRIPT_RECEIVER_IDLE_MS=5000
+Environment=TRANSCRIPT_RECEIVER_IDLE_MS=30000
 ```
 
-Use a shorter timeout only after measuring startup latency and churn.
-The current Live publisher sends unchanged-frame heartbeats every 15 seconds
-while supported conversation tabs remain open, and other archive requests may
-also occur. The default deliberately keeps Node warm across these requests;
-it does not promise zero Node residency with ChatGPT open. No client behavior,
-authentication, storage format, or loopback address is changed.
+The Live publisher sends unchanged-frame heartbeats every 15 seconds to
+preserve the 90-second Live Frame lease. The five-second default allows
+Node to exit between isolated heartbeats without changing the client,
+archive format or liveness semantics. Actual duty cycle depends on all
+tabs, active generation, retry and artifact requests. It is not guaranteed
+to reach zero with ChatGPT open. Measure cold delivery latency and churn;
+increase the timeout if repeated startup is more expensive than residency.
 
 To revert to the previous eager service implementation, stop and disable the
 socket and service, remove only the installer-managed socket unit, restore the
