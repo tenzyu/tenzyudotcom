@@ -11,16 +11,19 @@ import {putLiveFrame,LIVE_BYTES} from '../../../packages/transcript-storage/src/
 import {attachmentReference,attachBytes,loadAttachment} from '../../../packages/transcript-storage/src/attachments.mjs';
 
 const MAX=32*1024*1024;
-export async function startReceiver({directory,token,port=17383}){
+export async function startReceiver({directory,token,port=17383,listenFd=null,idleMs=0}){
+  if(!Number.isSafeInteger(idleMs)||idleMs<0||idleMs>2147483647)throw new Error('Invalid idle timeout');
+  if(listenFd!==null&&(!Number.isSafeInteger(listenFd)||listenFd<3))throw new Error('Invalid listener FD');
   if(!/^[a-f0-9]{64}$/.test(token))throw new Error('Invalid receiver token');
   await initializeArchive(directory);
   const expected=Buffer.from('Bearer '+token);
-  const server=createServer(async(req,res)=>{
+  let boundPort;
+  const handle=async(req,res)=>{
     function send(code,value){
       res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Connection':'close'});
       res.end(JSON.stringify(value));
     }
-    const host='127.0.0.1:'+server.address().port;
+    const host='127.0.0.1:'+boundPort;
     const actual=Buffer.from(req.headers.authorization??'');
     if(req.headers.host!==host||actual.length!==expected.length||!timingSafeEqual(actual,expected)){
       return send(403,{ok:false,error:'Forbidden'});
@@ -96,10 +99,60 @@ export async function startReceiver({directory,token,port=17383}){
       const {digest,created}=await writeObservation(directory,snapshot);
       return send(200,{ok:true,digest,created});
     }catch{if(!res.destroyed)send(500,{ok:false,error:'Archive write failed'});}
+  };
+  // Track asynchronous handler completion independently of socket close: a
+  // disconnected client may still have a durable SQLite/CAS write in flight.
+  const sockets=new Set();
+  let active=0,idleTimer=null,draining=false,drainResolve;
+  const drained=new Promise(resolve=>{drainResolve=resolve;});
+  const clearIdle=()=>{clearTimeout(idleTimer);idleTimer=null;};
+  let listenerClosed=false;
+  function finishDrain(){if(draining&&listenerClosed&&active===0)drainResolve();}
+  function drain(){
+    if(!draining){
+      draining=true;
+      clearIdle();
+      server.close(()=>{listenerClosed=true;finishDrain();});
+    }
+    return drained;
+  }
+  function scheduleIdle(){
+    clearIdle();
+    if(!idleMs||draining||!server.listening||active||sockets.size)return;
+    idleTimer=setTimeout(()=>{if(!active&&!sockets.size)void drain();},idleMs);
+  }
+  const server=createServer((req,res)=>{
+    active++;clearIdle();
+    void (async()=>{
+      try{await handle(req,res);}
+      catch{if(!res.destroyed&&!res.headersSent){res.writeHead(500,{'Connection':'close'});res.end();}else if(!res.destroyed)res.destroy();}
+      finally{active--;finishDrain();scheduleIdle();}
+    })();
   });
+  server.on('connection',socket=>{
+    sockets.add(socket);clearIdle();
+    socket.once('close',()=>{sockets.delete(socket);scheduleIdle();});
+  });
+  server.once('close',clearIdle);
   server.requestTimeout=30000;
   server.headersTimeout=10000;
   server.maxConnections=16;
-  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+  await new Promise((resolve,reject)=>{
+    const error=e=>reject(e);
+    server.once('error',error);
+    const ready=()=>{server.off('error',error);resolve();};
+    if(listenFd===null)server.listen(port,'127.0.0.1',ready);
+    else server.listen({fd:listenFd},ready);
+  });
+  const address=server.address();
+  if(address?.address!=='127.0.0.1'||(port!==0&&address.port!==port)){
+    await drain();
+    throw new Error('Receiver listener must be the expected IPv4 loopback endpoint');
+  }
+  boundPort=address.port;
+  // Explicit stop is graceful even if a client disconnected mid-write.
+  server.drainReceiver=drain;
+  server.receiverDrained=drained;
+  scheduleIdle();
   return server;
 }
