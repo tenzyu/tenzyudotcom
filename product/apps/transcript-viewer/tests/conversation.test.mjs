@@ -190,3 +190,29 @@ test('hundreds of consistent order refinements preserve a long recovered prefix'
   const c=window('c',[dense.at(-1),'tail'],3);
   assert.deepEqual(idsOf(merge([a,b,c])),[...dense,'tail']);
 });
+
+test('a partial GET with a coarser interior preserves uniquely ordered archived events',()=>{
+  const a=window('a',['root','a','tool','b','old'],1,'observed-complete');
+  const b=window('b',['a','b','new'],2);
+  assert.deepEqual(idsOf(merge([a,b])),['root','a','tool','b','new']);
+});
+
+test('several interior refinements and an aligned stream suffix survive a partial GET',()=>{
+  const a=window('a',['root','a','tool1','b','tool2','c'],1,'observed-complete');
+  const b=stream('b',['u','reply'],2);
+  const c=window('c',['a','b','c'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),['root','a','tool1','b','tool2','c','u','reply']);
+});
+
+test('incomparable interior predecessors remain unresolved; never insert both branches',()=>{
+  const a=window('a',['root','a','x','b'],1,'observed-complete');
+  const b=window('b',['a','y','b'],2);
+  const c=window('c',['a','b','tail'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),['root','a','b','tail']);
+});
+
+test('an observed-complete replacement stays authoritative even when a prior observation was denser',()=>{
+  const a=window('a',['root','a','tool','b'],1,'observed-complete');
+  const b=window('b',['root','a','b'],2,'observed-complete');
+  assert.deepEqual(idsOf(merge([a,b])),['root','a','b']);
+});

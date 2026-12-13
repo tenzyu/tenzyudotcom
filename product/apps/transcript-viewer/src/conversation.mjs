@@ -77,13 +77,15 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
     // Nodes depending on cycles have no topological order and remain unresolved.
     return resolved;
   }
-  function predecessor(id){
+  function networkPredecessor(id){
     const choices=networkBefore.get(id);
-    if(choices){
-      if(choices.size===1)return choices.values().next().value;
-      reducedNetwork??=reduceNetwork();
-      return reducedNetwork.get(id)??ambiguous;
-    }
+    if(!choices)return undefined;
+    if(choices.size===1)return choices.values().next().value;
+    reducedNetwork??=reduceNetwork();
+    return reducedNetwork.get(id)??ambiguous;
+  }
+  function predecessor(id){
+    if(networkBefore.has(id))return networkPredecessor(id);
     const parent=parentBefore.get(id);
     if(parent===ambiguous||version(parent)!==undefined)return parent;
     return streamBefore.get(id);
@@ -101,6 +103,29 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
       seen.add(previous);prefix.push(entity);cursor=previous;
     }
     return [...prefix.reverse(),...next];
+  }
+  function recoverPartial(next,nextIds){
+    const withPrefix=recoverPrefix(next,nextIds);
+    const result=withPrefix.slice(0,withPrefix.length-next.length);
+    const used=new Set([...nextIds,...result.map(id=>byId.get(id))]);
+    result.push(next[0]);
+    for(let i=1;i<next.length;i++){
+      const left=nextIds[i-1],gap=[],seen=new Set();
+      let previous=networkPredecessor(nextIds[i]);
+      // The latest partial path supplies both anchors. Insert only a unique
+      // network-proven chain reaching its left anchor; stream edges alone
+      // cannot establish missing events between network observations.
+      while(previous!==left&&previous!=null&&previous!==ambiguous&&!used.has(previous)&&!seen.has(previous)){
+        const entity=networkVersions.get(previous);
+        if(entity===undefined)break;
+        seen.add(previous);gap.push(entity);previous=networkPredecessor(previous);
+      }
+      if(previous===left){
+        for(let j=gap.length-1;j>=0;j--){result.push(gap[j]);used.add(byId.get(gap[j]));}
+      }
+      result.push(next[i]);
+    }
+    return result;
   }
   function retainStreamSuffix(previous,selected){
     const ids=selected.map(id=>byId.get(id)),end=ids.at(-1);
@@ -174,7 +199,7 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
     }
     // Reconstruct ancestry from ALL observed active paths, not merely the
     // immediately preceding projection. Latest GET remains the suffix authority.
-    const selected=complete?next:recoverPrefix(next,nextIds);
+    const selected=complete?next:recoverPartial(next,nextIds);
     active=retainStreamSuffix(active,selected);
     for(const id of selected)if(networkVersions.get(byId.get(id))===id)streamOwned.delete(byId.get(id));
   }
