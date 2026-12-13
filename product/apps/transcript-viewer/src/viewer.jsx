@@ -248,7 +248,8 @@ function App(){
   const favorites=displayed.filter(g=>labels.get(key(g))?.favorite);
   const [exportBusy,setExportBusy]=useState(false);
   const digest=chosen?.digest??group?.snapshots[0]?.digest;
-  const coverage=group?.snapshots.find(s=>s.digest===digest)?.coverage;
+  const originalCoverage=chosen&&group?.snapshots.find(s=>s.digest===chosen.digest)?.coverage;
+  const coverage=chosen?{...originalCoverage,activePath:chosen.label==='Active path'?originalCoverage?.activePath:'partial'}:data?.historyCoverage;
   async function original(){if(!digest)return;try{inspect('Original archive JSON',await (await api(archiveURL(digest))).text());}catch(e){setError(e.message)}}
   async function downloadMerged(){
     if(!group||exportBusy)return;

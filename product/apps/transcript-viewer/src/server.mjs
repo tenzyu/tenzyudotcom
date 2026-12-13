@@ -8,7 +8,7 @@ import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createLiveBroker} from './live-broker.mjs';
 import {createConversationProjection,ProjectionLimit} from './conversation.mjs';
-import {serializeMergedExport} from './merged-export.mjs';
+import {mergedPathCoverage,serializeMergedExport} from './merged-export.mjs';
 import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {getOrganization,setOrganization,getObservation,getMessage,readMessagePayloads,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {listRenderedEvidence} from '../../../packages/transcript-storage/src/rendered-evidence.mjs';
@@ -73,7 +73,9 @@ export async function startViewer(directory,port=0,{progress}={}){
         if(!archive)throw new Error('Archive changed');
         projection.append({digest,snapshot:archive.snapshot,keys:archive.keys});
       }
-      const body=JSON.stringify(projection.value());
+      const model=projection.value();
+      const historyCoverage={activePath:mergedPathCoverage(model,ordered),revisions:model.paths.some(p=>p.label.startsWith('Revision '))?'partial':'not-loaded',assets:'unavailable'};
+      const body=JSON.stringify({...model,historyCoverage});
       if(Buffer.byteLength(body)>128*1024*1024)throw new ProjectionLimit('Conversation exceeds merge budget');
       if(Buffer.byteLength(body)<=32*1024*1024)cached={identity,keys,projection,body};
       return download?exportBody(projection):body;

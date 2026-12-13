@@ -147,7 +147,7 @@ test('merged JSON download uses the durable active path and full content-address
   const base='http://127.0.0.1:'+server.address().port;
   const query='?provider=test&id=export';
   const preview=()=>fetch(base+'/api/conversation'+query).then(r=>r.json());
-  await preview();
+  assert.equal((await preview()).historyCoverage.activePath,'observed-complete');
   const latest=observation('b',['anchor','tail'],2);
   latest.messages.m0.parts[0].text='updated anchor';
   await writeObservation(dir,latest);
@@ -158,6 +158,7 @@ test('merged JSON download uses the durable active path and full content-address
   const result=await response.json();
   assert.equal(result.format,'merged-conversation');
   assert.equal(result.coverage.activePath,'partial');
+  assert.equal(view.historyCoverage.activePath,result.coverage.activePath);
   assert.deepEqual(result.activePath.map(id=>result.messages[id].providerId),['root','tool','anchor','tail']);
   assert.deepEqual(result.activePath.map(id=>result.messages[id].providerId),view.active.map(id=>view.entities.find(e=>e.id===id).message.providerId));
   assert.deepEqual(result.messages.m1,first.messages.m1);

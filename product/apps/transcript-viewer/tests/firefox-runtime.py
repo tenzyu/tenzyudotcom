@@ -246,6 +246,7 @@ def main():
             request("POST",session+"/url",{"url":url})
             until(lambda:js("const t=document.querySelector('.timeline')?.textContent;return t?.includes('Replacement branch answer') && t.includes('Fixture prompt')"),"recovered ancestry survives viewer reload")
             assert js("return !document.querySelector('.timeline').textContent.includes('test5 正常受信。')")
+            assert js("return document.querySelector('.title-meta small').textContent.includes('Partial history')")
             # Select an original partial observation and a reading filter. The
             # primary download still exports the durable Merged view with tools.
             js("const p=document.querySelector('[aria-label=\"Conversation path\"]');p.value=p.options[p.options.length-1].value;p.dispatchEvent(new Event('change',{bubbles:true}))")
