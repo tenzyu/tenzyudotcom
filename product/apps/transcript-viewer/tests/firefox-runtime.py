@@ -263,7 +263,17 @@ def main():
             assert any(p["kind"]=="tool-result" and json.loads(p["text"])["text"]=="Fixture result" for m in events for p in m["parts"])
             assert all("lazy" not in p for m in events for p in m["parts"])
             assert not any(m["providerId"] in ["9","10"] for m in events)
-            print(json.dumps({"mergedExport":"pass","mergedAncestry":"pass","organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
+            # Failed auxiliary downloads/inspection must not hide readable history.
+            js("window.savedFetch=window.fetch;window.fetch=(url,options)=>String(url).startsWith('/api/archive?')||String(url).startsWith('/api/conversation/export?')?Promise.resolve(new Response('Fixture read failure',{status:500})):window.savedFetch(url,options)")
+            js("document.querySelector('[aria-label=\"Inspect archive JSON\"]').click()")
+            until(lambda:js("return document.querySelector('dialog')?.open && document.querySelector('dialog').textContent.includes('Fixture read failure')"),"inspection failure reported")
+            assert js("return !!document.querySelector('.timeline') && !document.querySelector('.empty h2')")
+            js("document.querySelector('.inspector-head button:last-child').click()")
+            js("document.querySelector('[aria-label=\"Download merged JSON\"]').click()")
+            until(lambda:js("return document.querySelector('dialog')?.open && document.querySelector('dialog').textContent.includes('Fixture read failure')"),"download failure reported")
+            assert js("return !!document.querySelector('.timeline') && !document.querySelector('.empty h2')")
+            js("window.fetch=window.savedFetch;delete window.savedFetch;document.querySelector('.inspector-head button:last-child').click()")
+            print(json.dumps({"nonfatalArchiveActions":"pass","mergedExport":"pass","mergedAncestry":"pass","organization":"pass","resize":"pass","firefox":"pass","markdown":"pass","activityGrouping":"pass","lazyToolOutput":"pass","readingMode":"pass","attachmentOnDemand":"pass","liveUpdate":"pass"}))
         finally:
             if session:
                 try:request("DELETE",session)

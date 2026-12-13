@@ -250,7 +250,7 @@ function App(){
   const digest=chosen?.digest??group?.snapshots[0]?.digest;
   const originalCoverage=chosen&&group?.snapshots.find(s=>s.digest===chosen.digest)?.coverage;
   const coverage=chosen?{...originalCoverage,activePath:chosen.label==='Active path'?originalCoverage?.activePath:'partial'}:data?.historyCoverage;
-  async function original(){if(!digest)return;try{inspect('Original archive JSON',await (await api(archiveURL(digest))).text());}catch(e){setError(e.message)}}
+  async function original(){if(!digest)return;try{inspect('Original archive JSON',await (await api(archiveURL(digest))).text());}catch(e){inspect('Original archive JSON unavailable',e.message)}}
   async function downloadMerged(){
     if(!group||exportBusy)return;
     const g=group;setExportBusy(true);
