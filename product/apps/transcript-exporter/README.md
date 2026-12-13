@@ -14,7 +14,7 @@ Use Node.js 22.13 or later, Bun, a userscript manager, and a Linux systemd user 
    ```
 
 2. Install `dist/transcript-exporter.user.js` from this directory in Tampermonkey or Violentmonkey. Disable manager sync for archive data.
-3. Create the receiver token and install the service.
+3. Create the receiver token and install the socket-activated service.
 
    ```sh
    node product/apps/transcript-exporter/scripts/receiver.mjs --init-token
@@ -22,25 +22,52 @@ Use Node.js 22.13 or later, Bun, a userscript manager, and a Linux systemd user 
    ```
 
    Keep the token private. Do not expose the receiver outside loopback.
+   Only the user socket is enabled at boot. A queued connection starts Node;
+   it exits after 30 seconds without open connections or in-flight requests.
+   The socket remains listening. Close active ChatGPT tabs before invoking
+   the installer to migrate a previous eager service. The installer preserves
+   the archive and token and attempts to restore the previous unit files and
+   enable/active states if installation fails.
 4. Open ChatGPT. Select **Pair local transcript archive** in the userscript menu and enter the token.
 5. Open a conversation. Use **Transcript archive status** to check **Acknowledged this page**. Open the [viewer](../transcript-viewer/README.md) to read the archive.
 
 ## Update
 
-Rebuild the userscript and replace the installed script when browser code changes. Remove the previous temporary Firefox extension if installed. Keep the existing script identity and pairing. Restart the receiver after server code changes.
+Rebuild the userscript and replace the installed script when browser code changes. Remove the previous temporary Firefox extension if installed. Keep the existing script identity and pairing. Stop the receiver after server code changes; the socket starts the updated
+server at the next request. Do not stop the socket during normal updates.
 
 ```sh
-systemctl --user restart transcript-receiver.service
+systemctl --user stop transcript-receiver.service
 ```
 
 On NixOS, rerun the service installer if the Node executable path changes.
+A static service is expected; only the socket is enabled.
+
+For a shorter idle timeout, set a user service drop-in (milliseconds):
+
+```ini
+[Service]
+Environment=TRANSCRIPT_RECEIVER_IDLE_MS=5000
+```
+
+Use a shorter timeout only after measuring startup latency and churn.
+The current Live publisher sends unchanged-frame heartbeats every 15 seconds
+while supported conversation tabs remain open, and other archive requests may
+also occur. The default deliberately keeps Node warm across these requests;
+it does not promise zero Node residency with ChatGPT open. No client behavior,
+authentication, storage format, or loopback address is changed.
+
+To revert to the previous eager service implementation, stop and disable the
+socket and service, remove only the installer-managed socket unit, restore the
+previous receiver checkout and rerun that version's service installer. Keep
+the original archive path and pairing token. Do not remove archive data.
 
 ## Troubleshoot delivery
 
 Check the service and inspect its logs.
 
 ```sh
-systemctl --user status transcript-receiver.service
+systemctl --user status transcript-receiver.socket transcript-receiver.service
 journalctl --user -u transcript-receiver.service -n 50 --no-pager
 ```
 
@@ -57,6 +84,11 @@ Revision discovery uses exposed read-only expansion controls. If ChatGPT does no
 ```sh
 bun nx run transcript-exporter:verify
 ```
+
+On an isolated Linux loopback test environment with port 17383 free, also run
+`python3 product/apps/transcript-exporter/tests/socket-activation-integration.py`.
+This exercises real inherited descriptors across two receiver generations with
+a synthetic archive. It does not invoke the systemd user manager.
 
 See [Firefox acceptance](../../../.github/workflows/firefox-runtime.yml) for browser tests. The [acquisition code](src/userscript.mjs) and [receiver](native/receiver.mjs) define runtime behavior.
 
