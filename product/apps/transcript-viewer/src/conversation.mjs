@@ -9,15 +9,81 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
   let active=[],source,title='',bytes=0;const streamOwned=new Set();
   const networkBefore=new Map(),streamBefore=new Map(),parentBefore=new Map();
   const networkVersions=new Map(),streamVersions=new Map(),ambiguous=Symbol('ambiguous predecessor');
+  let reducedNetwork=null;
   // A partial first message is not a root. Only a complete observation can
   // assert a visible root. Conflicting predecessors are not resolved by recency.
   function remember(index,id,previous){
     if(!index.has(id))index.set(id,previous);
     else if(index.get(id)!==previous)index.set(id,ambiguous);
   }
+  function rememberNetwork(id,previous){
+    let choices=networkBefore.get(id);
+    if(!choices){choices=new Set();networkBefore.set(id,choices);}
+    if(!choices.has(previous)){choices.add(previous);reducedNetwork=null;}
+  }
   const version=id=>networkVersions.get(id)??streamVersions.get(id);
+  // Adjacent observed events are order evidence, not necessarily immediate
+  // provider parents. A denser observation may refine an earlier edge A -> C
+  // into A -> B -> C. Resolve only candidates on one proven ancestry chain.
+  function reduceNetwork(){
+    const degree=new Map(),successors=new Map(),queue=[];
+    for(const id of networkVersions.keys()){
+      let incoming=0;
+      for(const previous of networkBefore.get(id)??[]){
+        if(previous===null)continue;
+        incoming++;
+        let next=successors.get(previous);
+        if(!next){next=[];successors.set(previous,next);}
+        next.push(id);
+      }
+      degree.set(id,incoming);if(!incoming)queue.push(id);
+    }
+    const resolved=new Map(),lineage=new Map();
+    // Binary lifting bounds ancestry checks even when many observations insert
+    // events between the same anchors. Ambiguous nodes start separate chains.
+    function isAncestor(ancestor,descendant){
+      let distance=lineage.get(descendant).depth-lineage.get(ancestor).depth;
+      if(distance<0)return false;
+      for(let bit=0;distance;bit++,distance=Math.floor(distance/2)){
+        if(distance%2)descendant=lineage.get(descendant).jumps[bit];
+      }
+      return descendant===ancestor;
+    }
+    for(let i=0;i<queue.length;i++){
+      const id=queue[i],choices=networkBefore.get(id);
+      let previous;
+      if(choices?.size===1)previous=choices.values().next().value;
+      else if(choices?.size>1){
+        previous=ambiguous;
+        if(!choices.has(null)){
+          let closest;
+          for(const p of choices)if(closest===undefined||lineage.get(p).depth>lineage.get(closest).depth)closest=p;
+          if([...choices].every(p=>isAncestor(p,closest)))previous=closest;
+        }
+      }
+      resolved.set(id,previous);
+      const parent=lineage.get(previous),jumps=parent?[previous]:[];
+      for(let bit=1;bit<=jumps.length;bit++){
+        const ancestor=lineage.get(jumps[bit-1]).jumps[bit-1];
+        if(ancestor===undefined)break;
+        jumps.push(ancestor);
+      }
+      lineage.set(id,{depth:parent?parent.depth+1:0,jumps});
+      for(const next of successors.get(id)??[]){
+        const remaining=degree.get(next)-1;degree.set(next,remaining);
+        if(!remaining)queue.push(next);
+      }
+    }
+    // Nodes depending on cycles have no topological order and remain unresolved.
+    return resolved;
+  }
   function predecessor(id){
-    if(networkBefore.has(id))return networkBefore.get(id);
+    const choices=networkBefore.get(id);
+    if(choices){
+      if(choices.size===1)return choices.values().next().value;
+      reducedNetwork??=reduceNetwork();
+      return reducedNetwork.get(id)??ambiguous;
+    }
     const parent=parentBefore.get(id);
     if(parent===ambiguous||version(parent)!==undefined)return parent;
     return streamBefore.get(id);
@@ -99,9 +165,9 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
     if(new Set(nextIds).size!==nextIds.length){active=next;return;}
     for(let i=0;i<next.length;i++){
       networkVersions.set(nextIds[i],next[i]);
-      if(i)remember(networkBefore,nextIds[i],nextIds[i-1]);
+      if(i)rememberNetwork(nextIds[i],nextIds[i-1]);
     }
-    if(complete)remember(networkBefore,nextIds[0],null);
+    if(complete)rememberNetwork(nextIds[0],null);
     else {
       const parent=snapshot.messages[snapshot.activePath[0]].parentProviderId;
       if(parent!=null)remember(parentBefore,nextIds[0],parent);

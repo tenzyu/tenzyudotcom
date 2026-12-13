@@ -151,3 +151,42 @@ test('historical recovery uses the latest observed payload and preserves origina
   assert.deepEqual(m.active.map(text),['root','updated','b','c']);
   assert.deepEqual(m.paths[0].ids.map(text),['root','a','b']);
 });
+
+test('a more detailed network observation refines a predecessor edge without truncating history',()=>{
+  const a=window('a',['root','answer','activity','tail'],1,'observed-complete');
+  const b=window('b',['root','answer','inserted','activity','tail'],2,'observed-complete');
+  const c=window('c',['tail','new'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),['root','answer','inserted','activity','tail','new']);
+});
+
+test('a later bridge resolves incomparable predecessor observations when their order becomes known',()=>{
+  const a=window('a',['root','a','shared'],1,'observed-complete');
+  const b=window('b',['b','shared'],2);
+  const c=window('c',['a','b'],3);
+  const d=window('d',['shared','tail'],4);
+  assert.deepEqual(idsOf(merge([a,b,c,d])),['root','a','b','shared','tail']);
+});
+
+test('a coarser observation does not discard a uniquely ordered predecessor refinement',()=>{
+  const a=window('a',['root','a','b','shared'],1,'observed-complete');
+  const b=window('b',['root','a','shared'],2,'observed-complete');
+  const c=window('c',['shared','tail'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),['root','a','b','shared','tail']);
+});
+
+test('a disconnected cyclic predecessor group cannot be ignored to manufacture a unique branch',()=>{
+  const a=window('a',['x','y','shared'],1);
+  const b=window('b',['y','x','shared'],2);
+  const c=window('c',['other','shared'],3);
+  const d=window('d',['shared','tail'],4);
+  assert.deepEqual(idsOf(merge([a,b,c,d])),['shared','tail']);
+});
+
+test('hundreds of consistent order refinements preserve a long recovered prefix',()=>{
+  const dense=Array.from({length:1025},(_,i)=>'event-'+i);
+  const sparse=dense.filter((_,i)=>i%2===0);
+  const a=window('a',sparse,1,'observed-complete');
+  const b=window('b',dense,2,'observed-complete');
+  const c=window('c',[dense.at(-1),'tail'],3);
+  assert.deepEqual(idsOf(merge([a,b,c])),[...dense,'tail']);
+});
