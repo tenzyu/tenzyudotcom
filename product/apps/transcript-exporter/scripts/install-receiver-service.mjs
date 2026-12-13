@@ -1,22 +1,24 @@
-import {mkdir,writeFile,realpath,rename,rm,readFile,lstat} from 'node:fs/promises';
+import {mkdir,writeFile,realpath,rename,rm,readFile,lstat,stat} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {receiverUnits} from './receiver-units.mjs';
+import {receiverUnits,existingArchiveDirectory} from './receiver-units.mjs';
 
-if(process.platform!=='linux'||!process.argv[2])throw new Error('Usage: node scripts/install-receiver-service.mjs ARCHIVE_DIRECTORY (Linux systemd user session)');
-const directory=resolve(process.argv[2]);
+if(process.platform!=='linux'||process.argv.length>3)throw new Error('Usage: node scripts/install-receiver-service.mjs [ARCHIVE_DIRECTORY] (Linux systemd user session)');
+const explicitDirectory=process.argv[2];
 const receiver=fileURLToPath(new URL('./receiver.mjs',import.meta.url));
 const config=process.env.XDG_CONFIG_HOME??join(homedir(),'.config');
 const tokenPath=join(config,'transcript-exporter','receiver-token');
 await realpath(tokenPath);
+const tokenStat=await lstat(tokenPath);
+if(!tokenStat.isFile()||(tokenStat.mode&0o077)!==0||!(/^[a-f0-9]{64}$/.test((await readFile(tokenPath,'utf8')).trim())))
+  throw new Error('Receiver token must already be a valid private regular file');
 const unitDir=join(config,'systemd','user');
 await mkdir(unitDir,{recursive:true,mode:0o700});
 const servicePath=join(unitDir,'transcript-receiver.service');
 const socketPath=join(unitDir,'transcript-receiver.socket');
 const service='transcript-receiver.service',socket='transcript-receiver.socket';
-const units=receiverUnits({node:process.execPath,receiver,directory});
 const run=(...args)=>{
   const result=spawnSync('systemctl',['--user',...args],{stdio:'inherit'});
   if(result.error||result.status!==0)throw result.error??new Error('systemctl failed: '+args.join(' '));
@@ -41,6 +43,18 @@ const previous=await Promise.all([servicePath,socketPath].map(async path=>{
     return await readFile(path);
   }catch(e){if(e.code==='ENOENT')return null;throw e;}
 }));
+let directory;
+if(explicitDirectory!==undefined)directory=resolve(explicitDirectory);
+else{
+  if(previous[0]===null)throw Error('No previous receiver unit; pass ARCHIVE_DIRECTORY explicitly');
+  const info=spawnSync('systemctl',['--user','show',service,'--property=FragmentPath,DropInPaths'],{encoding:'utf8'});
+  const properties=Object.fromEntries((info.stdout??'').trim().split('\n').filter(line=>line.includes('=')).map(line=>line.split(/=(.*)/s,2)));
+  if(info.error||info.status!==0||properties.FragmentPath!==servicePath||properties.DropInPaths!=='')
+    throw Error('Existing receiver unit is overridden or not loaded; pass ARCHIVE_DIRECTORY explicitly');
+  directory=existingArchiveDirectory(previous[0].toString('utf8'));
+  if(!(await stat(directory)).isDirectory())throw Error('Existing archive directory not found');
+}
+const units=receiverUnits({node:process.execPath,receiver,directory});
 const enabledStates=[service,socket].map(name=>state('is-enabled',name));
 const wasEnabled=enabledStates.map(value=>value==='enabled');
 const wasActive=[service,socket].map(name=>state('is-active',name)==='active');
@@ -76,3 +90,5 @@ try{
   }catch(rollback){throw new AggregateError([error,rollback],'Receiver installation and rollback failed');}
   throw error;
 }
+
+console.log('Receiver socket installed; archive directory: '+directory);

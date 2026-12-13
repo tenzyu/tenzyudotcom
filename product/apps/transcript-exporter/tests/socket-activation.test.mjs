@@ -7,7 +7,7 @@ import {connect} from 'node:net';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {startReceiver} from '../native/receiver.mjs';
 import {inheritedListener} from '../native/socket-activation.mjs';
-import {receiverUnits} from '../scripts/receiver-units.mjs';
+import {receiverUnits,existingArchiveDirectory} from '../scripts/receiver-units.mjs';
 
 test('activation environment is consumed and malformed inputs fail closed',()=>{
   assert.equal(inheritedListener({},123),null);
@@ -48,4 +48,14 @@ test('idle timeout waits for open requests and resets after connection close',as
 
 test('invalid idle configuration fails before opening an archive',async()=>{
   await assert.rejects(startReceiver({directory:'/nonexistent',token:'a'.repeat(64),idleMs:-1}),/Invalid idle timeout/);
+});
+
+test('reinstall recovers only exact old and new units, including escaped percent and spaces',()=>{
+  const paths={node:'/old/node',receiver:'/old/scripts/receiver.mjs',directory:'/archive %% \"test\"'};
+  const {service}=receiverUnits(paths);
+  const eager=service.replace('Requires=transcript-receiver.socket\nAfter=transcript-receiver.socket\n','')+'\n[Install]\nWantedBy=default.target\n';
+  assert.equal(existingArchiveDirectory(service),paths.directory);
+  assert.equal(existingArchiveDirectory(eager),paths.directory);
+  for(const bad of [service+'Environment=FOO=bar\n',service.replace('%%','%x'),service.replace('ExecStart=:','ExecStart='),service.replace('/old/scripts/receiver.mjs','/tmp/other.mjs')])
+    assert.throws(()=>existingArchiveDirectory(bad));
 });

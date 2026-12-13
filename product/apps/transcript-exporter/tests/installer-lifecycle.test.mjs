@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
+import {receiverUnits} from '../scripts/receiver-units.mjs';
 
 const installer=fileURLToPath(new URL('../scripts/install-receiver-service.mjs',import.meta.url));
 const service='transcript-receiver.service',socket='transcript-receiver.socket';
@@ -21,6 +22,10 @@ const save=()=>fs.writeFileSync(file,JSON.stringify(s));
 if(verb==='show'){
   if(!name){console.log('fixture');process.exit(0);}
   if(!exists(name)){console.log('LoadState=not-found');process.exit(1);}
+  if(args.includes('--property=FragmentPath,DropInPaths')){
+    console.log('FragmentPath='+path.join(config,'systemd','user',name)+'\\nDropInPaths='+(s.dropIn??''));
+    process.exit(0);
+  }
   const unit=s[name]??{};
   const enabled=unit.enabled?'enabled':fs.readFileSync(path.join(config,'systemd','user',name),'utf8').includes('WantedBy=')?'disabled':'static';
   console.log('LoadState=loaded\\nActiveState='+(unit.active?'active':'inactive')+'\\nUnitFileState='+enabled);
@@ -70,5 +75,34 @@ for(const fail of [false,true])test('installer '+(fail?'rolls back failed socket
     assert.equal(next[socket].active,true);
     assert.doesNotMatch(await readFile(join(units,service),'utf8'),/WantedBy=/);
     assert.match(await readFile(join(units,socket),'utf8'),/ListenStream=127.0.0.1:17383/);
+  }
+});
+
+for(const modified of [false,true])test('no-argument reinstall '+(modified?'rejects an overridden unit before mutations':'preserves the existing archive path'),{skip:process.platform!=='linux'},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-reinstall-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const config=join(dir,'config'),units=join(config,'systemd','user'),bin=join(dir,'bin');
+  const token=join(config,'transcript-exporter','receiver-token'),state=join(dir,'state.json');
+  const directory=join(dir,'existing archive % with spaces');
+  await mkdir(directory);await mkdir(units,{recursive:true});await mkdir(bin);await mkdir(join(config,'transcript-exporter'));
+  await writeFile(token,'a'.repeat(64),{mode:0o600});
+  await writeFile(join(directory,'sentinel'),'original archive');
+  const old=receiverUnits({node:'/old/node',receiver:'/old/scripts/receiver.mjs',directory}).service
+    .replace('Requires=transcript-receiver.socket\nAfter=transcript-receiver.socket\n','')+'\n[Install]\nWantedBy=default.target\n';
+  await writeFile(join(units,service),old,{mode:0o600});
+  await writeFile(state,JSON.stringify({[service]:{enabled:true,active:true},log:[],dropIn:modified?'/tmp/local.conf':''}));
+  await writeFile(join(bin,'systemctl'),mock,{mode:0o700});
+  const child=spawnSync(process.execPath,[installer],{encoding:'utf8',env:{...process.env,XDG_CONFIG_HOME:config,MOCK_STATE:state,PATH:bin+':'+process.env.PATH}});
+  assert.equal(child.status,modified?1:0,child.stderr);
+  assert.equal(await readFile(join(directory,'sentinel'),'utf8'),'original archive');
+  assert.equal(await readFile(token,'utf8'),'a'.repeat(64));
+  const next=JSON.parse(await readFile(state,'utf8'));
+  if(modified){
+    assert.equal(await readFile(join(units,service),'utf8'),old);
+    assert.deepEqual(next.log,[]);
+  }else{
+    const value=await readFile(join(units,service),'utf8');
+    assert.ok(value.includes(JSON.stringify(directory.replaceAll('%','%%'))));
+    assert.equal(next[socket].enabled,true);
+    assert.equal(next[service].enabled,false);
   }
 });

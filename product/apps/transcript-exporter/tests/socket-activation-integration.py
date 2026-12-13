@@ -48,6 +48,7 @@ os.execv(sys.argv[2],sys.argv[2:])
 
 def main():
     assert NODE, "Node.js unavailable"
+    use_default = "--default-idle" in sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
         root = Path(tmp)
         config = root / "config"
@@ -55,8 +56,10 @@ def main():
         token_path.parent.mkdir(parents=True, mode=0o700)
         token_path.write_text(TOKEN + "\n")
         token_path.chmod(0o600)
-        env = {**os.environ, "XDG_CONFIG_HOME": str(config),
-               "TRANSCRIPT_RECEIVER_IDLE_MS": "250"}
+        env = {**os.environ, "XDG_CONFIG_HOME": str(config)}
+        env.pop("TRANSCRIPT_RECEIVER_IDLE_MS", None)
+        if not use_default:
+            env["TRANSCRIPT_RECEIVER_IDLE_MS"] = "250"
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", PORT))
         listener.listen(511)
@@ -81,7 +84,12 @@ def main():
                     digests.append(receipt["digest"])
                     print(f"generation {generation+1}: queued request acknowledged in "
                           f"{(time.monotonic()-start)*1000:.1f} ms; created={receipt['created']}")
-                    out, err = child.communicate(timeout=5)
+                    acknowledged = time.monotonic()
+                    out, err = child.communicate(timeout=12 if use_default else 5)
+                    idle_seconds = time.monotonic() - acknowledged
+                    if use_default:
+                        assert 4.5 <= idle_seconds < 12, idle_seconds
+                    print(f"generation {generation+1}: post-ack exit after {idle_seconds:.3f}s")
                     assert child.returncode == 0, (child.returncode, out, err)
                     assert "(socket activated)" in out, out
                     print(f"generation {generation+1}: clean idle exit")
