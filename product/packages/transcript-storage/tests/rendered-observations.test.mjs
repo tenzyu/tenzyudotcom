@@ -29,6 +29,9 @@ test('identity-free text is persisted independently of live lease, deduplicated 
   }finally{db.close();}
   assert.deepEqual((await putLiveFrame(dir,frame(4,'new observation'),now+5)).renderedObservation,{saved:false,reason:'rendered-observation-budget'});
   assert.deepEqual((await listRenderedObservations(dir,id)).map(r=>r.text),rows.map(r=>r.text));
+  const live=(await liveState(dir,now+6)).frames[0];
+  assert.equal(live.renderedAdmission.status,'rejected');
+  assert.equal(live.renderedAdmission.reason,'rendered-observation-budget');
 });
 test('v6 database upgrade keeps legacy records and creates an independent observation store',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'rendered-migration-'));t.after(()=>rm(dir,{recursive:true,force:true}));

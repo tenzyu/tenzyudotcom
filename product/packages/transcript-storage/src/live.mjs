@@ -2,6 +2,7 @@ import {openStore} from './archive-db.mjs';
 import {createHash} from 'node:crypto';
 import {recordRenderedObservation} from './rendered-observations.mjs';
 import {validateRenderedTail} from '../../transcript-core/src/rendered-surface.mjs';
+import {validateAcquisitionStatus} from '../../transcript-core/src/acquisition-status.mjs';
 export const LIVE_BYTES=256*1024,LIVE_TTL=90000,LIVE_SESSIONS=8;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validateLiveFrame(frame){
@@ -16,6 +17,7 @@ export function validateLiveFrame(frame){
   if(!['waiting','observed-network','rendered-preview','observed-stream'].includes(source)||source==='waiting'&&frame.rows.length||!['rendered-preview','observed-stream'].includes(source)&&frame.generating)throw Error('Invalid live source');
   const clean={conversationId:frame.conversationId,title:frame.title,generating:frame.generating,source,rows:frame.rows.map(({id,role,text})=>({id,role,text}))};
   if(frame.renderedTail!==undefined)clean.renderedTail=validateRenderedTail(frame.renderedTail);
+  if(frame.acquisition!==undefined)clean.acquisition=validateAcquisitionStatus(frame.acquisition);
   const payload=JSON.stringify(clean);if(Buffer.byteLength(payload)>LIVE_BYTES)throw Error('Live frame too large');
   return {session:frame.session,sequence:frame.sequence,conversationId:clean.conversationId,payload};
 }
@@ -27,10 +29,15 @@ export async function putLiveFrame(directory,frame,now=Date.now()){
       db.prepare('DELETE FROM live_frames WHERE expires_at<=?').run(now);
       const old=db.prepare('SELECT sequence,payload,changed_at FROM live_frames WHERE session=?').get(value.session);
       if(old&&old.sequence>=value.sequence){db.exec('COMMIT');return {accepted:false};}
-      const changed=old?.payload===value.payload?old.changed_at:now;
       if(!old&&db.prepare('SELECT count(*) AS n FROM live_frames').get().n>=LIVE_SESSIONS)throw Error('Too many live sessions');
-      db.prepare('INSERT INTO live_frames VALUES (?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET sequence=excluded.sequence,conversation_id=excluded.conversation_id,changed_at=excluded.changed_at,expires_at=excluded.expires_at,payload=excluded.payload').run(value.session,value.sequence,value.conversationId,changed,now+LIVE_TTL,value.payload);
-      const renderedObservation=recordRenderedObservation(db,{...JSON.parse(value.payload),session:value.session,sequence:value.sequence},now);
+      const frame=JSON.parse(value.payload);
+      const renderedObservation=recordRenderedObservation(db,{...frame,session:value.session,sequence:value.sequence},now);
+      // Omit the transient changed bit, so a duplicate heartbeat is stable.
+      const renderedAdmission=renderedObservation.saved?{status:'persisted',key:renderedObservation.key,format:renderedObservation.format}:
+        {status:renderedObservation.reason==='no-rendered-text'?'not-observed':'rejected',reason:renderedObservation.reason};
+      const payload=JSON.stringify({...frame,renderedAdmission});
+      const changed=old?.payload===payload?old.changed_at:now;
+      db.prepare('INSERT INTO live_frames VALUES (?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET sequence=excluded.sequence,conversation_id=excluded.conversation_id,changed_at=excluded.changed_at,expires_at=excluded.expires_at,payload=excluded.payload').run(value.session,value.sequence,value.conversationId,changed,now+LIVE_TTL,payload);
       db.exec('COMMIT');return {accepted:true,renderedObservation};
     }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
   }finally{db.close();}

@@ -242,6 +242,7 @@ def main():
                 str(tmp),json.dumps(frame)],cwd=ROOT.parents[2],check=True,timeout=30)
             until(lambda:js("return !!document.querySelector('.unbound-tail .structured-rendered h2') && document.querySelector('.unbound-tail .structured-rendered h2').textContent==='test5 正常受信。'"),"structured durable recovery replaces plain text")
             assert js("const t=document.querySelector('.unbound-tail .table-scroll table');return t.rows.length===2 && t.rows[1].cells.length===2 && t.rows[1].cells[1].textContent==='358'")
+            until(lambda:js("return document.querySelector('.archive-completeness')?.textContent.includes('1 recovered') && document.querySelector('.archive-completeness').textContent.includes('1 turns have multiple versions')"),"shared completeness projection rendered")
             assert js("const e=document.querySelector('.unbound-tail .recovery-variants');return !!e && e.textContent.includes('older observed version')")
             assert js("return document.querySelector('.unbound-tail .message-meta').textContent.includes('2 observed versions')")
             assert js("const g=document.querySelector('.unbound-tail .rich-grid');return getComputedStyle(g).display==='grid' && g.children[0].getBoundingClientRect().top===g.children[1].getBoundingClientRect().top")

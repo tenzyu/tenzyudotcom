@@ -43,3 +43,17 @@ test('plain, Project and custom GPT routes share identity',async()=>{
   for(const path of ['/c/'+cid,'/g/g-p-123456-project/c/'+cid,'/g/g-custom-GPT/c/'+cid])assert.equal(conversationId('https://chatgpt.com'+path),cid);
   for(const value of ['https://evil.invalid/c/'+cid,'https://chatgpt.com/share/'+cid,'https://chatgpt.com/foo/c/'+cid])assert.equal(conversationId(value),null);
 });
+
+test('changed response schema cannot replace an admitted initial epoch',async()=>{
+  const f=fixture();
+  assert.equal(f.archive.receive(record('valid')),true);await f.archive.reconcile();
+  const epoch=f.archive.route().epoch;
+  assert.equal(f.archive.receive({...record('invalid'),response:JSON.stringify({conversation_id:cid,new_schema:[]})}),false);
+  assert.equal(f.archive.route().epoch,epoch);
+  assert.equal(f.archive.status().lastRejection,'schema');
+  assert.equal(f.archive.status().accepted,1);assert.equal(f.archive.status().rejected,1);
+  await f.archive.reconcile();
+  assert.equal(f.saved.length,1);assert.equal(f.archive.snapshot().messages.m0.parts[0].text,'valid');
+  assert.equal(f.archive.receive(record('later valid')),true);await f.archive.reconcile();
+  assert.equal(f.saved.length,2);assert.equal(f.saved.at(-1).messages.m0.parts[0].text,'later valid');
+});

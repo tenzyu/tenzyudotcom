@@ -13,7 +13,7 @@ import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../
 import {getOrganization,setOrganization,getObservation,getMessage,readMessagePayloads,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {listRenderedEvidence} from '../../../packages/transcript-storage/src/rendered-evidence.mjs';
 import {listRenderedObservations,listRenderedOnlyConversations} from '../../../packages/transcript-storage/src/rendered-observations.mjs';
-import {recoverRenderedExcerpts} from '../../../packages/transcript-core/src/rendered-recovery.mjs';
+import {projectArchiveEvidence} from '../../../packages/transcript-core/src/archive-completeness.mjs';
 import {presentationContext,loadPresentation} from '../../../packages/transcript-storage/src/presentation-store.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
@@ -59,17 +59,16 @@ export async function startViewer(directory,port=0,{progress}={}){
     scans.set(query,result);tail=result.catch(()=>{});
     return result;
   };
-  async function renderedBundle(model){
-    if(model.source.provider!=='chatgpt')return {legacy:[],observations:[],excerpts:[]};
-    const id=model.source.conversationId;
-    const [legacy,observations]=await Promise.all([listRenderedEvidence(directory,id),listRenderedObservations(directory,id)]);
+  async function renderedBundle(model,providerPath='unknown',nativeDigests=new Set()){
     const lookup=new Map(model.entities.map(e=>[e.id,e]));
     const entries=model.active.map(id=>lookup.get(id)).filter(Boolean);
-    return {legacy,observations,excerpts:recoverRenderedExcerpts(entries,observations,model.entities)};
+    const id=model.source.conversationId;
+    const [legacy,observations]=model.source.provider==='chatgpt'?await Promise.all([listRenderedEvidence(directory,id),listRenderedObservations(directory,id)]):[[],[]];
+    return projectArchiveEvidence(entries,{known:model.entities,legacy,observations,providerPath,nativeDigests});
   }
-  async function renderedRecovery(model){
-    const {legacy,observations,excerpts}=await renderedBundle(model);
-    return {legacy,excerpts,count:observations.length,latest:observations.at(-1)??null};
+  async function renderedRecovery(model,providerPath='unknown',nativeDigests=new Set()){
+    const {legacy,observations,excerpts,completeness}=await renderedBundle(model,providerPath,nativeDigests);
+    return {legacy,excerpts,completeness,count:observations.length,latest:observations.at(-1)??null};
   }
   function project(index,group,mode='view'){
     const work=projectionTail.then(async()=>{
@@ -80,8 +79,10 @@ export async function startViewer(directory,port=0,{progress}={}){
       const materialize=async(projection,body)=>{
         if(mode==='view')return body;
         const model=projection.value();
-        if(mode==='recovery')return JSON.stringify(await renderedRecovery(model));
-        return serializeMergedExport(model,ordered,keys=>readMessagePayloads(index.root,keys),{renderedEvidence:await renderedBundle(model)});
+        const nativeDigests=projection.nativeDigests();
+        const providerPath=mergedPathCoverage(model,ordered.filter(s=>nativeDigests.has(s.digest)));
+        if(mode==='recovery')return JSON.stringify(await renderedRecovery(model,providerPath,nativeDigests));
+        return serializeMergedExport(model,ordered,keys=>readMessagePayloads(index.root,keys),{renderedEvidence:await renderedBundle(model,providerPath,nativeDigests)});
       };
       if(reusable&&cached.keys.length===keys.length)return materialize(cached.projection,cached.body);
       const projection=reusable?cached.projection:createConversationProjection();

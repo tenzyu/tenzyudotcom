@@ -189,6 +189,7 @@ test('durable rendered recovery survives a live lease and reconciles after provi
   const raw=await get('/api/conversation/export'+q);
   assert.deepEqual(raw.messages,{});
   assert.equal(raw.renderedEvidence.observations[0].text,text);
+  assert.equal(raw.renderedEvidence.completeness.status,'unknown');
   const s=snapshot('observed',id,'Canonical');
   s.source.provider='chatgpt';s.capture.method='observed-stream';s.capture.rawRecordCount=2;
   s.messages.m0.parts[0].text=prompt1;
@@ -201,6 +202,8 @@ test('durable rendered recovery survives a live lease and reconciles after provi
   const merged=await get('/api/conversation/export'+q);
   assert.deepEqual(merged.renderedEvidence.excerpts,recovered.excerpts);
   assert.equal(merged.capture.messageCount,2);
+  assert.deepEqual(merged.renderedEvidence.completeness,recovered.completeness);
+  assert.equal(recovered.completeness.turns.textOnlyRecovered,2);
   // A later rich capture may project different text (UI/layout changes).
   // It must not erase the previously readable two-turn recovery.
   const {renderedSurfaceText}=await import('../../../packages/transcript-core/src/rendered-surface.mjs');
@@ -211,12 +214,16 @@ test('durable rendered recovery survives a live lease and reconciles after provi
   assert.equal(recaptured.excerpts.length,2);
   assert.ok(recaptured.excerpts.every(r=>r.presentation&&r.variantCount===2&&r.alternatives.length===1));
   assert.equal(recaptured.latest.format,'presentation-v1');
+  assert.equal(recaptured.completeness.turns.structuredRecovered,2);
+  assert.equal(recaptured.completeness.turns.multipleVersions,2);
   assert.deepEqual((await get('/api/conversation/export'+q)).renderedEvidence.excerpts,recaptured.excerpts);
   const complete=structuredClone(s);
   complete.id='complete';complete.exportedAt='2026-02-01T00:00:00Z';complete.capture.method='observed-network';
   complete.messages.m2={...structuredClone(s.messages.m0),role:'assistant',providerId:'3'};complete.messages.m2.parts[0].text='First answer';
   complete.messages.m3={...structuredClone(s.messages.m0),role:'assistant',providerId:'4'};complete.messages.m3.parts[0].text='Second answer';complete.activePath=['m0','m2','m1','m3'];complete.capture.rawRecordCount=4;
   await writeObservation(dir,complete);
-  assert.deepEqual((await get('/api/rendered-recovery?id='+id)).excerpts,[]);
+  const repaired=await get('/api/rendered-recovery?id='+id);
+  assert.deepEqual(repaired.excerpts,[]);assert.equal(repaired.completeness.turns.providerBacked,2);
+  assert.equal(repaired.completeness.freshness,'unverified');
   assert.equal((await get('/api/rendered-observations?id='+id))[0].text,text);
 });

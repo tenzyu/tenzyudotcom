@@ -1,4 +1,4 @@
-import {plainPrompt,normalizeEvidence,cleanRenderedExcerpt,hasReadableAssistant} from './rendered-evidence.mjs';
+import {plainPrompt,normalizeEvidence,cleanRenderedExcerpt,conversationTurns} from './rendered-evidence.mjs';
 import {createRenderedExcerptSelector} from './rendered-surface.mjs';
 
 const lexical=(a,b)=>a<b?-1:a>b?1:0;
@@ -14,7 +14,9 @@ const preference=(a,b)=>boundaryRank(b.row)-boundaryRank(a.row)||
 function resolveCandidates(byText){
   const variants=[...byText.values()];
   const strongest=Math.max(...variants.map(v=>boundaryRank(v.row)));
-  const ordered=variants.filter(v=>boundaryRank(v.row)===strongest).sort((a,b)=>lexical(a.text,b.text));
+  const bounded=variants.filter(v=>boundaryRank(v.row)===strongest);
+  const structured=bounded.some(v=>v.row.presentation);
+  const ordered=bounded.filter(v=>!structured||v.row.presentation).sort((a,b)=>lexical(a.text,b.text));
   // An intermediate hydration or stream state can be a strict prefix.
   // Select a maximal interval, rather than the shortest observed state.
   const maximal=ordered.filter((v,i)=>!ordered[i+1]?.text.startsWith(v.text));
@@ -48,15 +50,7 @@ export function recoverRenderedExcerpts(entries,observations,known=entries){
     if(!prefixes.has(first))prefixes.set(first,[]);
     prefixes.get(first).push([index,prompt]);
   }
-  const missing=new Set();
-  let user=null,answered=false;
-  for(const e of entries){
-    if(e.message.role==='user'){
-      if(user&&!answered)missing.add(user.id);
-      user=e;answered=false;
-    }else if(hasReadableAssistant(e.message))answered=true;
-  }
-  if(user&&!answered)missing.add(user.id);
+  const missing=new Set(conversationTurns(entries).filter(t=>!t.replies.length).map(t=>t.user.id));
   const candidates=new Map();
   function offer(index,start,end,observation,boundary,select){
     const anchor=eligible.get(index);if(!anchor||!missing.has(anchor.e.id))return;
@@ -67,7 +61,10 @@ export function recoverRenderedExcerpts(entries,observations,known=entries){
     const normalized=normalizeEvidence(text);
     let byText=candidates.get(index);if(!byText)candidates.set(index,byText=new Map());
     const candidate={row,text:normalized},previous=byText.get(normalized);
-    if(!previous||preference(candidate,previous)<0)byText.set(normalized,candidate);
+    // Equivalent text is not an independent authority for the rich tree.
+    // Prefer the observation that actually carries its presentation.
+    const quality=previous?Number(!!previous.row.presentation)-Number(!!row.presentation):0;
+    if(!previous||quality<0||quality===0&&preference(candidate,previous)<0)byText.set(normalized,candidate);
   }
   for(const observation of observations){
     const lines=observation.text.split('\n'),normalized=lines.map(normalizeEvidence),positions=new Map();

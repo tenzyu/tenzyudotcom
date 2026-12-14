@@ -8,34 +8,37 @@ const validId=v=>typeof v==='string' && uuid.test(v);
 const iso=v=>typeof v==='number' && Number.isFinite(v) && Math.abs(v)<=8640000000000 ? new Date(v*1000).toISOString():null;
 
 // Match already observed ordinary browser responses. No network I/O.
-export function matchRequest({url,method}) {
-  if(method!=='GET') return null;
+export function classifyRequest({url,method}) {
+  const reject=reason=>({match:null,reason});
+  if(method!=='GET') return reject('method');
   let u;
-  try {u=new URL(url);} catch {return null;}
+  try {u=new URL(url);} catch {return reject('invalid-url');}
+  if(u.origin!=='https://chatgpt.com'||u.username||u.password||u.hash)return reject('origin');
   const m=route.exec(u.pathname);
-  if(u.origin!=='https://chatgpt.com'||u.username||u.password||u.hash||!m) return null;
+  if(!m)return reject('endpoint');
   const kind=m[2]==='messages'?'history':m[2]==='versions'?'revision':'initial';
   const keys=kind==='revision'?['message_id']:['num_turns','include_has_versions',...(kind==='history'?['before']:[])];
-  // A userscript's Firefox sandbox can expose non-iterable DOM wrappers.
-  // Parse the primitive URL.search string, not a cross-realm URLSearchParams iterator.
+  // Do not iterate cross-realm URLSearchParams. Query admission and its
+  // diagnostic reason have a single owner; no query values are reported.
   const params=new Map();
   try{
     for(const pair of u.search.slice(1).split('&')){
       if(!pair)continue;
       const i=pair.indexOf('=');
-      const decode=value=>decodeURIComponent(value.replace(/\+/g,' '));
+      const decode=value=>decodeURIComponent(value.replace(/\\+/g,' '));
       const key=decode(i<0?pair:pair.slice(0,i));
       const value=decode(i<0?'':pair.slice(i+1));
-      if(!keys.includes(key)||params.has(key))return null;
+      if(!keys.includes(key)||params.has(key))return reject('query');
       params.set(key,value);
     }
-  }catch{return null;}
+  }catch{return reject('query');}
   const cursor=kind==='initial'?null:params.get(kind==='history'?'before':'message_id');
-  if(kind!=='initial'&&!validId(cursor)) return null;
-  const turns=params.get('num_turns')??null, versions=params.get('include_has_versions')??null;
-  if(turns!==null&&!/^[1-9][0-9]{0,3}$/.test(turns)||versions!==null&&!['true','false'].includes(versions))return null;
-  return {conversationId:m[1],kind,cursor};
+  if(kind!=='initial'&&!validId(cursor))return reject('query');
+  const turns=params.get('num_turns')??null,versions=params.get('include_has_versions')??null;
+  if(turns!==null&&!/^[1-9][0-9]{0,3}$/.test(turns)||versions!==null&&!['true','false'].includes(versions))return reject('query');
+  return {match:{conversationId:m[1],kind,cursor},reason:'admitted'};
 }
+export const matchRequest=request=>classifyRequest(request).match;
 const part=(kind,text='',language=null,availability='inline')=>({kind,text,language,availability});
 export function visibleMessage(raw) {
   const role=raw.author?.role, meta=raw.metadata??{}, content=raw.content;
@@ -102,6 +105,13 @@ function page(request,response) {
   return {rows,start:info.start_cursor,previous:info.has_previous_page,root:request.kind==='initial'?
     {title:typeof response.title==='string'?response.title:'',createdAt:iso(response.create_time),updatedAt:iso(response.update_time)}:null};
 }
+// Recognize schema before an observation can replace the active acquisition
+// epoch. The assembler and ingress use this same decoder.
+export function decodeObservedResponse(request,response){
+  if(request.kind!=='revision')return page(request,response);
+  fail(Array.isArray(response)&&response.length>0,'Invalid revision array');
+  return response.map(records);
+}
 // Epoch isolation is necessary but does not establish currentness.
 export function assembleChatGPT({conversationId,tabId,epoch,captures,id,exportedAt}) {
   fail(validId(conversationId)&&Number.isSafeInteger(tabId)&&tabId>=0&&typeof epoch==='string'&&epoch.length>0&&Array.isArray(captures),'Invalid acquisition scope');
@@ -111,11 +121,7 @@ export function assembleChatGPT({conversationId,tabId,epoch,captures,id,exported
     fail(request?.conversationId===conversationId&&c.tabId===tabId&&c.epoch===epoch&&c.status===200,'Capture scope mismatch');
     const response=typeof c.response==='string'?JSON.parse(c.response):c.response;
     const store=request.kind==='revision'?versions:pages;
-    let value;
-    if(request.kind==='revision'){
-      fail(Array.isArray(response)&&response.length>0,'Invalid revision array');
-      value=response.map(records);
-    }else value=page(request,response);
+    const value=decodeObservedResponse(request,response);
     if(store.has(request.cursor))fail(stableJson(store.get(request.cursor))===stableJson(value),'Conflicting capture');
     else store.set(request.cursor,value);
   }

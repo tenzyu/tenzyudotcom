@@ -10,6 +10,7 @@ import {createLivePublisher,liveFrame} from './live-sync.mjs';
 import {createTailReader} from './rendered-tail.mjs';
 import {createPresentationCollector} from './presentation-collector.mjs';
 import {plainPrompt,evidenceAfterPrompt} from '../../../packages/transcript-core/src/rendered-evidence.mjs';
+import {validateAcquisitionStatus,acquisitionFinding} from '../../../packages/transcript-core/src/acquisition-status.mjs';
 
 if(!GM_info.isIncognito){
   const endpoint='http://127.0.0.1:17383/v1/snapshots';
@@ -35,13 +36,37 @@ if(!GM_info.isIncognito){
     }
   });
   const archive=createAutoArchive({url:()=>location.href,read:()=>state(),enqueue:s=>outbox.enqueue(s)});
+  let pageProbe=null,pendingSnapshots=null,lastNetworkProbe=-Infinity;
+  const refreshPending=()=>outbox.count().then(count=>{pendingSnapshots=count;},()=>{pendingSnapshots=null;});
+  document.addEventListener(PROBE_RESULT,event=>{
+    if(typeof event.detail!=='string'||event.detail.length>8192)return;
+    try{pageProbe=JSON.parse(event.detail);}catch{}
+  });
+  function pipelineStatus(){
+    const current=archive.route(),stream=streamState?.conversationId===current?.id?streamState:null,stats=stream?.stats??{};
+    const counter=key=>Number.isSafeInteger(stats[key])&&stats[key]>=0&&stats[key]<=1e9?stats[key]:0;
+    const value={version:1,network:pageProbe?.network??null,native:archive.status(),
+      stream:{state:!stream?'not-observed':stream.interrupted?'interrupted':stream.ended?'ended':'receiving',
+        visible:counter('visible'),completed:counter('completed'),rejected:counter('rejected'),unknownDelta:counter('unknownDelta')},
+      delivery:{pending:pendingSnapshots,acknowledged:Math.min(1e9,acknowledged)}};
+    try{return validateAcquisitionStatus(value);}catch{return validateAcquisitionStatus({...value,network:null});}
+  }
+  function refreshNetworkProbe(){
+    if(performance.now()-lastNetworkProbe<3000)return;
+    lastNetworkProbe=performance.now();
+    pageProbe=null;document.dispatchEvent(new CustomEvent(PROBE_REQUEST,{detail:'network'}));
+    void refreshPending();
+  }
   let liveStatus='Not connected',streamState=null,streamStatus='No observed stream',streamStats=null;
   const readTail=createTailReader(document);
   let presentationStatus='Not captured';
   const publishLive=createLivePublisher({read:(session,sequence)=>{
     const current=archive.route();let tail=null;
     if(current){try{tail=readTail(current.id);presentationStatus=tail?'Rendered text · '+tail.text.length+' characters':'No rendered main text';}catch(e){presentationStatus='Capture rejected: '+String(e.message??e);}}
-    return liveFrame(session,sequence,archive.snapshot(),streamState,tail);
+    refreshNetworkProbe();
+    const frame=liveFrame(session,sequence,archive.snapshot(),streamState,tail);
+    if(frame)frame.acquisition=pipelineStatus();
+    return frame;
   },request:options=>GM_xmlhttpRequest(options),getToken:()=>GM.getValue('receiver-token',''),status:value=>{liveStatus=value;}});
   setInterval(()=>{void publishLive();},750);
   let artifactStatus='Waiting for rendered content';
@@ -83,7 +108,7 @@ if(!GM_info.isIncognito){
       acknowledged+=count;
       if(count)delivery='Receiver acknowledged '+count+' snapshot(s)';
       prefetchCurrent();collectCurrent();
-    },error=>{delivery=String(error.message??error);}).finally(()=>{flushing=null;});
+    },error=>{delivery=String(error.message??error);}).finally(()=>{flushing=null;void refreshPending();});
     return flushing;
   };
   function schedule(){
@@ -186,17 +211,15 @@ if(!GM_info.isIncognito){
     if(!/^[a-f0-9]{64}$/.test(token.trim()))return alert('Invalid receiver token');
     await GM.setValue('receiver-token',token.trim());await flush();schedule();
   });
-  let pageProbe=null;
-  document.addEventListener(PROBE_RESULT,event=>{
-    if(typeof event.detail!=='string'||event.detail.length>8192)return;
-    try{pageProbe=JSON.parse(event.detail);}catch{}
-  });
   GM_registerMenuCommand('Transcript archive status',async()=>{
     const route=archive.route();
-    const pending=await outbox.count();
+    const pending=await outbox.count();pendingSnapshots=pending;
     pageProbe=null;document.dispatchEvent(new Event(PROBE_REQUEST));
     alert([
-      'Transcript Archive 0.6.2',
+      'Transcript Archive '+__TRANSCRIPT_VERSION__,
+      'Acquisition finding: '+acquisitionFinding(pipelineStatus()),
+      'Network evidence (current page; redacted): '+JSON.stringify(pageProbe?.network??null),
+      'Observed route stages: '+JSON.stringify(pageProbe?.routes??[]),
       'Live sync: '+liveStatus,
       'Rendered text: '+presentationStatus,
       'Presentation artifacts: '+artifactStatus,
