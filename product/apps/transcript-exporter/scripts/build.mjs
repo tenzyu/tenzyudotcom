@@ -1,17 +1,18 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+const version='0.6.3';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const outdir=process.argv[2]??root+'dist';
 await mkdir(outdir,{recursive:true});
 const tap=await Bun.build({entrypoints:[root+'src/page-observer-entry.mjs'],target:'browser',format:'iife',minify:true});
 if(!tap.success)throw new Error(tap.logs.map(String).join('\n'));
 const user=await Bun.build({entrypoints:[root+'src/userscript.mjs'],target:'browser',format:'iife',minify:false,
-  define:{__TRANSCRIPT_PAGE_TAP__:JSON.stringify(await tap.outputs[0].text())}});
+  define:{__TRANSCRIPT_PAGE_TAP__:JSON.stringify(await tap.outputs[0].text()),__TRANSCRIPT_VERSION__:JSON.stringify(version)}});
 if(!user.success)throw new Error(user.logs.map(String).join('\n'));
 const metadata=`// ==UserScript==
 // @name Transcript Archive
 // @namespace tenzyu.com
-// @version 0.6.2
+// @version ${version}
 // @description Archive viewed ChatGPT conversations locally
 // @match https://chatgpt.com/*
 // @run-at document-start

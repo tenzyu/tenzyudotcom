@@ -63,7 +63,8 @@ def main():
             if self.path=="/fixture-userscript.js":
                 body=self.user_script.encode();mime="text/javascript; charset=utf-8"
             elif self.path.startswith("/backend-api/conversations/"):
-                if "/messages?" in self.path:body=json.dumps(OLDER_PAGE).encode()
+                if "?num_turns=12" in self.path:body=json.dumps({"conversation_id":CID,"new_schema":[]}).encode()
+                elif "/messages?" in self.path:body=json.dumps(OLDER_PAGE).encode()
                 elif "?num_turns=11" in self.path:body=json.dumps(ARTIFACT_PAGE).encode()
                 elif "?num_turns=10" in self.path:body=json.dumps(ROOT_PAGE).encode()
                 else:body=BODY
@@ -200,6 +201,17 @@ def main():
                     artifacts=json.loads(js("return document.documentElement.dataset.artifacts"))
                     assert any("README.md" in json.dumps(a) and "RESUME.md" in json.dumps(a) for a in artifacts)
                     assert any(a["node"][0]=="svg" and a["node"][1]["viewBox"]=="0 0 200 90" for a in artifacts)
+                    # No new allowed endpoint: the same known GET over XHR
+                    # must archive; query and schema drift must be observable.
+                    js("""const x=new XMLHttpRequest();x.open('GET','/backend-api/conversations/"""+CID+"""');x.responseType='json';x.send();""")
+                    until(lambda:(current_live().get("acquisition",{}).get("network") or {}).get("counts",{}).get("xhr-seen",0)>0,"XHR transport observed")
+                    until(lambda:archived() and archived()[-1]["messages"]["m0"]["parts"][0]["text"]=="Synthetic 日本語","XHR response durably queued and acknowledged")
+                    count=len(archived())
+                    js("""void fetch('/backend-api/conversations/"""+CID+"""?num_turns=12').then(r=>r.json());void fetch('/backend-api/conversations/"""+CID+"""?unknown=PRIVATE_QUERY').then(r=>r.json());""")
+                    until(lambda:current_live().get("acquisition",{}).get("native",{}).get("lastRejection")=="schema","schema drift reported")
+                    until(lambda:(current_live().get("acquisition",{}).get("network") or {}).get("counts",{}).get("query-rejected",0)>0,"query drift reported")
+                    assert len(archived())==count
+                    assert "PRIVATE_QUERY" not in json.dumps(current_live().get("acquisition",{}))
                     print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass","stream":"pass","anonymousSurface":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1500:]);raise

@@ -33,20 +33,26 @@ export function evidenceAfterPrompt(rendered,prompt){
   return raw||null;
 }
 export const hasReadableAssistant=message=>message.role==='assistant'&&message.parts.some(p=>['markdown','writing-block','code'].includes(p.kind)&&p.availability==='inline'&&p.text.trim());
+export function conversationTurns(entries){
+  const turns=[];let turn=null;
+  for(const entry of entries){
+    if(entry.message.role==='user'){turn={user:entry,replies:[]};turns.push(turn);}
+    else if(turn&&hasReadableAssistant(entry.message))turn.replies.push(entry);
+  }
+  return turns;
+}
 export function evidenceForTimeline(entries,evidence){
-  const byAnchor=new Map();
+  const byAnchor=new Map(),owners=new Map();
+  for(const turn of conversationTurns(entries)){
+    const prompt=plainPrompt(turn.user.message);if(!prompt)continue;
+    const key=JSON.stringify([turn.user.message.providerId,prompt]);
+    owners.set(key,owners.has(key)?null:turn);
+  }
   for(const row of evidence??[]){
-    const matches=entries.flatMap((e,i)=>e.message.providerId===row.anchorId&&plainPrompt(e.message)===row.prompt?[i]:[]);
-    if(matches.length!==1)continue;
-    const i=matches[0];
-    // Canonical message records take precedence. The independent evidence
-    // remains in storage and is still available through the evidence inspector.
-    let hasAssistant=false;
-    for(let j=i+1;j<entries.length&&entries[j].message.role!=='user';j++){
-      if(hasReadableAssistant(entries[j].message)){hasAssistant=true;break;}
-    }
+    const turn=owners.get(JSON.stringify([row.anchorId,row.prompt]));
     const text=cleanRenderedExcerpt(row.text);
-    if(!hasAssistant&&text)byAnchor.set(entries[i].id,{...row,text});
+    // The same turn semantics govern both reconstruction and coverage.
+    if(turn&&!turn.replies.length&&text)byAnchor.set(turn.user.id,{...row,text});
   }
   return byAnchor;
 }

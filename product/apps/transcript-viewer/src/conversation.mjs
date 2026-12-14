@@ -5,7 +5,7 @@ export class ProjectionLimit extends Error {}
 // Immutable observations are the authority; this projection can be rebuilt.
 // Append in capture order. Each observation is read and normalized once.
 export function createConversationProjection({maxBytes=128*1024*1024}={}){
-  const entities=new Map(),paths=[],byId=new Map(),digests=new Set();
+  const entities=new Map(),paths=[],byId=new Map(),digests=new Set(),nativeDigests=new Set();
   let active=[],source,title='',bytes=0;const streamOwned=new Set();
   const networkBefore=new Map(),streamBefore=new Map(),parentBefore=new Map();
   const networkVersions=new Map(),streamVersions=new Map(),ambiguous=Symbol('ambiguous predecessor');
@@ -148,6 +148,7 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
     if(source&&stableJson(source)!==stableJson(snapshot.source))throw new Error('Conversation identity mismatch');
     source=snapshot.source;title=snapshot.title;
     digests.add(digest);
+    if(['observed-network','observed-stream'].includes(snapshot.capture.method))nativeDigests.add(digest);
     const local=new Map();
     const entity=messageId=>{
       if(local.has(messageId))return local.get(messageId);
@@ -203,6 +204,6 @@ export function createConversationProjection({maxBytes=128*1024*1024}={}){
     active=retainStreamSuffix(active,selected);
     for(const id of selected)if(networkVersions.get(byId.get(id))===id)streamOwned.delete(byId.get(id));
   }
-  return {append,value:()=>({source,title,entities:[...entities.values()],paths,active,
+  return {append,nativeDigests:()=>new Set(nativeDigests),value:()=>({source,title,entities:[...entities.values()],paths,active,
     coverage:'derived; original observation boundaries retained'})};
 }

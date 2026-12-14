@@ -90,3 +90,46 @@ test('receiver acknowledges identity-free durable rendered content without creat
   assert.equal((await listRenderedObservations(dir,frame.conversationId))[0].text,frame.renderedTail.text);
   assert.equal((await scanArchive(dir)).groups.length,0);
 });
+
+test('receiver restart preserves durable rendered evidence and replays a queued provider snapshot',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-restart-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const token='a'.repeat(64);
+  let server=await startReceiver({directory:dir,token,port:0}),port=server.address().port;
+  t.after(async()=>{if(server)await new Promise(resolve=>server.close(resolve));});
+  const {createOutbox}=await import('../src/archive-outbox.mjs');
+  const {liveState,LIVE_TTL}=await import('../../../packages/transcript-storage/src/live.mjs');
+  const {listRenderedObservations}=await import('../../../packages/transcript-storage/src/rendered-observations.mjs');
+  const {renderedSurfaceText}=await import('../../../packages/transcript-core/src/rendered-surface.mjs');
+  const {emptyNetworkCounts}=await import('../../../packages/transcript-core/src/acquisition-status.mjs');
+  const id='00000000-0000-4000-8000-000000000009',session='00000000-0000-4000-8000-000000000001';
+  const post=(path,body)=>fetch('http://127.0.0.1:'+port+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body});
+  const presentation={version:1,node:['div',{},[['h2',{},['Observed answer']],['table',{},[['tbody',{},[['tr',{},[['td',{},['Metric']],['td',{},['42']]]]]]]]]]};
+  const text=renderedSurfaceText(presentation);
+  const acquisition={version:1,network:{fetchHook:true,xhrHook:true,installedAtReadyState:'loading',priorFetch:0,priorXHR:0,afterFetch:1,afterXHR:0,counts:{...emptyNetworkCounts(),'endpoint-rejected':1},secret:'PRIVATE_QUERY'},native:{accepted:0,rejected:0,assembly:'waiting',lastRejection:'none'},stream:{state:'not-observed',visible:0,completed:0,rejected:0,unknownDelta:0},delivery:{pending:null,acknowledged:0}};
+  const frame={session,sequence:1,conversationId:id,title:'Fixture',generating:false,source:'waiting',rows:[],renderedTail:{text,presentation,truncated:false},acquisition,renderedAdmission:{status:'forged'}};
+  const saved=await (await post('/v1/live',JSON.stringify(frame))).json();
+  assert.equal(saved.renderedObservation.saved,true);
+  const before=(await liveState(dir)).frames[0];
+  assert.equal(before.renderedAdmission.status,'persisted');assert.equal(before.renderedAdmission.key,saved.renderedObservation.key);
+  assert.ok(!JSON.stringify(before).includes('PRIVATE_QUERY'));
+  assert.equal((await liveState(dir,Date.now()+LIVE_TTL+100)).frames.length,0);
+  assert.equal((await listRenderedObservations(dir,id)).length,1);
+  await new Promise(resolve=>server.close(resolve));server=null;
+  const store=new Map(),options={get:async(k,d)=>store.get(k)??d,set:async(k,v)=>store.set(k,v),remove:async k=>store.delete(k),keys:async()=>[...store.keys()],deliver:async body=>{
+    const response=await post('/v1/snapshots',body);
+    if(!response.ok)throw Error('Receiver rejected');return response.json();
+  }};
+  const first=createOutbox(options),native=structuredClone(snapshot);
+  native.source.conversationId=id;native.messages.m0.parts[0].text='Native prompt';
+  await first.enqueue(native);
+  await assert.rejects(first.flush());assert.equal(await first.count(),1);
+  server=await startReceiver({directory:dir,token,port:0});port=server.address().port;
+  const resumed=createOutbox(options);
+  assert.equal(await resumed.flush(),1);assert.equal(await resumed.count(),0);
+  const index=await scanArchive(dir);
+  assert.equal(index.groups[0].snapshots.length,1);
+  const durable=await listRenderedObservations(dir,id);
+  assert.equal(durable.length,1);assert.deepEqual(durable[0].presentation,presentation);
+  const duplicate=await (await post('/v1/live',JSON.stringify({...frame,sequence:2}))).json();
+  assert.equal(duplicate.renderedObservation.changed,false);
+});
