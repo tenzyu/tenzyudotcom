@@ -19,22 +19,24 @@ export function createAutoArchive({url,read,enqueue,now=()=>new Date().toISOStri
     const reject=reason=>{if(c){c.rejected=Math.min(1e9,c.rejected+1);c.lastRejection=reason;}return false;};
     if(!c||match?.conversationId!==c.id||record.status!==200)return reject('scope');
     if(typeof record.response!=='string')return reject('body');
-    const key=match.kind+':'+(match.cursor??'');
+    const initial=match.kind==='tree'||match.kind==='initial';
+    const key=initial?'initial:':match.kind+':'+(match.cursor??'');
+    if(match.kind==='history'&&c.records.get('initial:')?.kind==='tree')return reject('scope');
     const old=c.records.get(key);
-    if(old?.responseText===record.response)return true;
+    if(old?.kind===match.kind&&old.responseText===record.response){c.lastRejection='none';return true;}
     const bytes=new TextEncoder().encode(record.response).byteLength;
     if(bytes>20*1024*1024)return reject('budget');
     let response;
     try{response=JSON.parse(record.response);}catch{return reject('json');}
-    try{decodeObservedResponse(match,response);}catch{return reject('schema');}
-    if(match.kind==='initial'&&old){
+    try{decodeObservedResponse(match,response);}catch(error){return reject(error?.code==='generating'?'generating':'schema');}
+    if(initial&&(old||match.kind==='tree'&&c.records.size)){
       c.records.clear();c.bytes=0;c.epoch=crypto.randomUUID();
     }
     const previous=c.records.get(key);
     if(c.records.size>=128&&!previous||c.bytes-(previous?.bytes??0)+bytes>maxBytes)return reject('budget');
     c.bytes+=bytes-(previous?.bytes??0);
-    c.records.set(key,{url:record.url,method:record.method,status:200,tabId:0,epoch:c.epoch,response,responseText:record.response,bytes});
-    c.accepted=Math.min(1e9,c.accepted+1);
+    c.records.set(key,{kind:match.kind,url:record.url,method:record.method,status:200,tabId:0,epoch:c.epoch,response,responseText:record.response,bytes});
+    c.accepted=Math.min(1e9,c.accepted+1);c.lastRejection='none';
     return true;
   }
   async function reconcile(){

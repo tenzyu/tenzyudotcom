@@ -62,6 +62,17 @@ def main():
         def do_GET(self):
             if self.path=="/fixture-userscript.js":
                 body=self.user_script.encode();mime="text/javascript; charset=utf-8"
+            elif self.path=="/backend-api/conversation/"+CID:
+                aid="00000000-0000-4000-8000-000000000007"
+                alt="00000000-0000-4000-8000-000000000008"
+                def n(key,parent,children,message):return dict(id=key,parent=parent,children=children,message=message)
+                base=json.loads(BODY)["messages"][0]
+                answer={**base,"id":aid,"author":{"role":"assistant"},"channel":"final","content":{"content_type":"text","parts":["## Tree answer\\n\\n**Native graph**"]}}
+                alternate={**answer,"id":alt,"content":{"content_type":"text","parts":["Alternative branch"]}}
+                tree=dict(conversation_id=CID,title="Tree fixture",current_node=aid,mapping={
+                    "root":n("root",None,[MID],None),MID:n(MID,"root",[aid,alt],base),
+                    aid:n(aid,MID,[],answer),alt:n(alt,MID,[],alternate)})
+                body=json.dumps(tree,ensure_ascii=False).encode();mime="application/json"
             elif self.path.startswith("/backend-api/conversations/"):
                 if "?num_turns=12" in self.path:body=json.dumps({"conversation_id":CID,"new_schema":[]}).encode()
                 elif "/messages?" in self.path:body=json.dumps(OLDER_PAGE).encode()
@@ -212,6 +223,14 @@ def main():
                     until(lambda:(current_live().get("acquisition",{}).get("network") or {}).get("counts",{}).get("query-rejected",0)>0,"query drift reported")
                     assert len(archived())==count
                     assert "PRIVATE_QUERY" not in json.dumps(current_live().get("acquisition",{}))
+                    # Hansard Browser uses the singular detail URL and a
+                    # mapping/current_node tree rather than paginated messages.
+                    js("""void fetch('/backend-api/conversation/"""+CID+"""').then(r=>r.json());""")
+                    tree=until(lambda:next((s for s in archived() if s["title"]=="Tree fixture"),None),"singular tree captured and durably acknowledged")
+                    assert tree["coverage"]["activePath"]=="observed-complete"
+                    assert tree["coverage"]["revisions"]=="partial"
+                    assert tree["messages"][tree["activePath"][-1]]["parts"][0]["text"]=="## Tree answer\\n\\n**Native graph**"
+                    assert tree["messages"][tree["revisions"][0]["paths"][0][0]]["parts"][0]["text"]=="Alternative branch"
                     print(json.dumps({"browser":browser,"pagination":"pass","networkOnly":"pass","outbox":"pass","liveWithoutDom":"pass","stream":"pass","anonymousSurface":"pass"}))
                 except Exception:
                     log.seek(0);print(log.read()[-1500:]);raise

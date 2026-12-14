@@ -12,6 +12,7 @@ export function historyCursor(captures){
   const pages=new Map();
   for(const capture of captures){
     const request=matchRequest(capture);
+    if(request.kind==='tree')return null;
     if(request.kind!=='revision')pages.set(request.cursor,capture.response.page_info);
   }
   if(!pages.has(null))return undefined;

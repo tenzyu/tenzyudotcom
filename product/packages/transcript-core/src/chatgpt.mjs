@@ -2,6 +2,7 @@ import {stableJson,validateSnapshot} from './index.mjs';
 const UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const uuid=new RegExp('^'+UUID+'$','i');
 const route=new RegExp('^/backend-api/conversations/('+UUID+')(?:/(messages|versions))?$');
+const treeRoute=new RegExp('^/backend-api/conversation/('+UUID+')$');
 const fail=(ok,reason)=>{if(!ok) throw new TypeError(reason);};
 const record=v=>v!==null && typeof v==='object' && !Array.isArray(v);
 const validId=v=>typeof v==='string' && uuid.test(v);
@@ -14,6 +15,8 @@ export function classifyRequest({url,method}) {
   let u;
   try {u=new URL(url);} catch {return reject('invalid-url');}
   if(u.origin!=='https://chatgpt.com'||u.username||u.password||u.hash)return reject('origin');
+  const tree=treeRoute.exec(u.pathname);
+  if(tree)return u.search?reject('query'):{match:{conversationId:tree[1],kind:'tree',cursor:null},reason:'admitted'};
   const m=route.exec(u.pathname);
   if(!m)return reject('endpoint');
   const kind=m[2]==='messages'?'history':m[2]==='versions'?'revision':'initial';
@@ -25,7 +28,7 @@ export function classifyRequest({url,method}) {
     for(const pair of u.search.slice(1).split('&')){
       if(!pair)continue;
       const i=pair.indexOf('=');
-      const decode=value=>decodeURIComponent(value.replace(/\\+/g,' '));
+      const decode=value=>decodeURIComponent(value.replace(/\+/g,' '));
       const key=decode(i<0?pair:pair.slice(0,i));
       const value=decode(i<0?'':pair.slice(i+1));
       if(!keys.includes(key)||params.has(key))return reject('query');
@@ -105,9 +108,94 @@ function page(request,response) {
   return {rows,start:info.start_cursor,previous:info.has_previous_page,root:request.kind==='initial'?
     {title:typeof response.title==='string'?response.title:'',createdAt:iso(response.create_time),updatedAt:iso(response.update_time)}:null};
 }
+// Full-tree transport, as used by Hansard Browser 0.8.0.0. Graph keys
+// are locators, not provider message IDs. Never infer ancestry from timestamps.
+function treePage(request,response){
+  fail(record(response)&&record(response.mapping)&&typeof response.current_node==='string','Invalid conversation tree');
+  for(const key of ['conversation_id','id'])if(response[key]!=null)
+    fail(response[key]===request.conversationId,'Response identity mismatch');
+  const graph=new Map(),ids=new Set(),nodes=Object.entries(response.mapping);
+  fail(nodes.length>0&&nodes.length<=50000,'Conversation tree node budget');
+  const locator=id=>typeof id==='string'&&id.length>0&&id.length<=256;
+  for(const [key,node] of nodes){
+    fail(locator(key)&&record(node)&&node.id===key&&(node.parent===null||locator(node.parent))&&Array.isArray(node.children)&&
+      node.children.every(locator)&&new Set(node.children).size===node.children.length,'Invalid conversation tree node');
+    let message=null;
+    if(node.message!==null){
+      const raw=node.message;
+      fail(record(raw)&&validId(raw.id)&&!ids.has(raw.id),'Invalid or duplicate record ID');
+      ids.add(raw.id);
+      // Old public terminal text may lack a channel. Restrict this exception
+      // to explicitly completed, public terminal assistant text, and reuse
+      // the existing hidden-content filter (no reasoning or opaque metadata).
+      const legacy=raw.author?.role==='assistant'&&raw.channel==null&&raw.recipient==='all'&&
+        raw.status==='finished_successfully'&&raw.end_turn===true&&['text','multimodal_text'].includes(raw.content?.content_type);
+      message=visibleMessage(legacy?{...raw,channel:'final'}:raw);
+    }
+    graph.set(key,{parent:node.parent,children:node.children,message,status:node.message?.status,role:node.message?.author?.role,endTurn:node.message?.end_turn});
+  }
+  const roots=[];
+  for(const [key,node] of graph){
+    if(node.parent===null)roots.push(key);
+    else fail(graph.has(node.parent),'Missing parent in conversation tree');
+    for(const child of node.children)fail(graph.get(child)?.parent===key,'Inconsistent conversation tree edge');
+  }
+  fail(roots.length===1,'Conversation tree root is ambiguous');
+  // Traversal checks disconnected nodes, cycles and reciprocal parent edges
+  // in O(V+E). Parent identity for a visible record comes from the graph.
+  const visited=new Set(),stack=[[roots[0],null]];
+  while(stack.length){
+    const [key,previous]=stack.pop(),node=graph.get(key);
+    fail(!visited.has(key),'Conversation tree cycle');visited.add(key);
+    const parent=node.message?node.message.providerId:previous;
+    if(node.message)node.message={...node.message,parentProviderId:previous};
+    for(const child of node.children)stack.push([child,parent]);
+  }
+  fail(visited.size===graph.size&&graph.has(response.current_node),'Disconnected conversation tree or current node');
+  const ancestry=leaf=>{
+    const path=[];let key=leaf;
+    while(key!==null){path.push(key);key=graph.get(key).parent;}
+    return path.reverse();
+  };
+  const selected=ancestry(response.current_node),selectedIndex=new Map(selected.map((key,i)=>[key,i]));
+  for(let i=selected.length-1;i>=0;i--){
+    const node=graph.get(selected[i]);
+    if(node.role==='user'||node.endTurn===true&&node.status!=='in_progress')break;
+    if(node.status==='in_progress')throw Object.assign(new TypeError('Active conversation tree is still generating'),{code:'generating'});
+  }
+  const rows=selected.map(id=>({id,message:graph.get(id).message}));
+  fail(rows.some(r=>r.message),'No visible conversation messages');
+  // Retain alternate leaf paths in the existing observed-revision model.
+  // Anchors name the selected branch's next visible message (or its final
+  // visible message if it ends at a fork); they do not claim equal identity.
+  const following=new Array(selected.length);let next=null;
+  for(let i=selected.length-1;i>=0;i--){following[i]=next;if(rows[i].message)next=rows[i].message;}
+  const last=rows.findLast(r=>r.message).message,branches=new Map();
+  let references=0;
+  // Bound expansion before constructing a potentially quadratic path set.
+  // Every visited alternate edge already has a single parent.
+  const leaves=[...graph.keys()].filter(key=>!graph.get(key).children.length&&!selectedIndex.has(key)).sort();
+  for(const leaf of leaves){
+    const suffix=[];let key=leaf;
+    while(!selectedIndex.has(key)){
+      fail(++references<=200000,'Conversation tree branch budget');
+      const node=graph.get(key);if(node.message)suffix.push({id:key,message:node.message});
+      key=node.parent;
+    }
+    if(!suffix.length)continue;
+    const fork=selectedIndex.get(key),anchor=following[fork]??last;
+    if(!branches.has(anchor.providerId))branches.set(anchor.providerId,[]);
+    branches.get(anchor.providerId).push(suffix.reverse());
+  }
+  // Preserve the raw-record count, including hidden and alternative nodes,
+  // without storing private metadata or promoting hidden messages.
+  return {rows,start:rows[0].id,previous:false,root:{title:typeof response.title==='string'?response.title:'',
+    createdAt:iso(response.create_time),updatedAt:iso(response.update_time)},branches:[...branches],rawRecordCount:nodes.length};
+}
 // Recognize schema before an observation can replace the active acquisition
 // epoch. The assembler and ingress use this same decoder.
 export function decodeObservedResponse(request,response){
+  if(request.kind==='tree')return treePage(request,response);
   if(request.kind!=='revision')return page(request,response);
   fail(Array.isArray(response)&&response.length>0,'Invalid revision array');
   return response.map(records);
@@ -127,6 +215,7 @@ export function assembleChatGPT({conversationId,tabId,epoch,captures,id,exported
   }
   fail(pages.has(null),'Initial response missing');
   const root=pages.get(null),seen=new Set(),seenIds=new Set(),chain=[];
+  fail(root.branches===undefined||pages.size===1,'Mixed conversation tree and paginated history');
   let cursor=null;
   while(pages.has(cursor)){
     fail(!seen.has(cursor),'Cursor cycle');
@@ -150,19 +239,26 @@ export function assembleChatGPT({conversationId,tabId,epoch,captures,id,exported
       return entities.get(signature);
     });
   }
-  const activePath=path(chain.flatMap(p=>p.rows)), revisions=[], handled=new Set(), observedAnchors=new Set();
+  const branches=new Map(root.branches??[]),branchAnchors=new Set(branches.keys());
+  // Set the local revision-navigation flag from observed divergence before
+  // entity identity is calculated. Do not mutate or duplicate raw records.
+  const decorate=rows=>rows.map(r=>r.message&&branchAnchors.has(r.message.providerId)?
+    {...r,message:{...r.message,hasVersions:true}}:r);
+  const activePath=path(decorate(chain.flatMap(p=>p.rows))), revisions=[], handled=new Set(), observedAnchors=new Set();
   for(;;){
     const next=Object.entries(messages).find(([key,m])=>m.hasVersions&&!handled.has(key));
     if(!next)break;
     const [key,m]=next;handled.add(key);
     const archived=versions.get(m.providerId);
     if(archived){versions.delete(m.providerId);observedAnchors.add(m.providerId);}
-    revisions.push({anchorMessageId:key,paths:archived?archived.map(path):[],coverage:archived?'partial':'not-loaded'});
+    const alternate=branches.get(m.providerId);if(alternate)branches.delete(m.providerId);
+    const paths=[...alternate??[],...archived??[]].map(rows=>path(decorate(rows)));
+    revisions.push({anchorMessageId:key,paths,coverage:paths.length?'partial':'not-loaded'});
   }
   for(const providerId of observedAnchors)fail(Object.values(messages).filter(m=>m.providerId===providerId&&m.hasVersions).length===1,'Ambiguous revision anchor');
-  fail(versions.size===0,'Unattributed revision response');
+  fail(versions.size===0&&branches.size===0,'Unattributed revision response');
   return validateSnapshot({schemaVersion:1,id,source:{provider:'chatgpt',conversationId},...root.root,exportedAt,
-    capture:{method:'observed-network',freshness:'unverified',rawRecordCount:seenIds.size},
+    capture:{method:'observed-network',freshness:'unverified',rawRecordCount:root.rawRecordCount??seenIds.size},
     coverage:{activePath:chain[0].previous?'partial':'observed-complete',revisions:revisions.some(r=>r.paths.length)?'partial':'not-loaded',assets:'unavailable'},
     messages,activePath,revisions});
 }

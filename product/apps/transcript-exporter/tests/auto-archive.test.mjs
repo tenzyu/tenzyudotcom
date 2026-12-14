@@ -57,3 +57,30 @@ test('changed response schema cannot replace an admitted initial epoch',async()=
   assert.equal(f.archive.receive(record('later valid')),true);await f.archive.reconcile();
   assert.equal(f.saved.length,2);assert.equal(f.saved.at(-1).messages.m0.parts[0].text,'later valid');
 });
+
+test('full conversation tree is admitted with zero DOM IDs, replaces the page epoch and refuses stale pagination',async()=>{
+  const f=fixture();f.setRows([]);f.archive.receive(record('legacy page'));await f.archive.reconcile();
+  const treeUrl=url.replace('/conversations/','/conversation/');
+  const a='00000000-0000-4000-8000-000000000007';
+  const tree={title:'Full tree',conversation_id:cid,current_node:a,mapping:{
+    root:{id:'root',parent:null,children:[mid],message:null},
+    [mid]:{id:mid,parent:'root',children:[a],message:response('tree prompt').messages[0]},
+    [a]:{id:a,parent:mid,children:[],message:{id:a,author:{role:'assistant'},channel:'final',recipient:'all',content:{content_type:'text',parts:['tree answer']},metadata:{}}}
+  }};
+  const rec=()=>({url:treeUrl,method:'GET',status:200,response:JSON.stringify(tree)});
+  assert.equal(f.archive.receive(rec()),true);
+  assert.equal(f.archive.cursor(),null);
+  const epoch=f.archive.route().epoch;
+  assert.equal(f.archive.receive({...record('old history'),url:url+'/messages?before='+mid}),false);
+  await f.archive.reconcile();
+  assert.equal(f.saved.length,2);assert.equal(f.archive.snapshot().messages.m1.parts[0].text,'tree answer');
+  assert.equal(f.archive.receive(rec()),true);await f.archive.reconcile();assert.equal(f.saved.length,2);
+  tree.mapping[a].message.status='in_progress';
+  assert.equal(f.archive.receive(rec()),false);
+  assert.equal(f.archive.status().lastRejection,'generating');
+  assert.equal(f.archive.route().epoch,epoch);
+  await f.archive.reconcile();assert.equal(f.saved.length,2);
+  tree.mapping[a].message.status='finished_successfully';tree.mapping[a].message.content.parts=['updated answer'];
+  assert.equal(f.archive.receive(rec()),true);await f.archive.reconcile();
+  assert.equal(f.saved.length,3);assert.equal(f.archive.snapshot().messages.m1.parts[0].text,'updated answer');
+});
