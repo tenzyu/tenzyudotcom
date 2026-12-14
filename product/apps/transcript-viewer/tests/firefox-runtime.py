@@ -228,13 +228,22 @@ def main():
             def n(tag,children,attrs=None):return [tag,attrs or {},children]
             rich=n("section",[n("h2",["test5 正常受信。"]),n("div",[n("div",["Accepted 16"]),n("div",["Deferred 45"])],{"data-layout":"grid-2","data-surface":"card"}),n("table",[n("thead",[n("tr",[n("th",["Metric"]),n("th",["Count"])])]),n("tbody",[n("tr",[n("td",["Resources"]),n("td",["358"])])])]),n("p",[n("a",["Review"],{"href":"https://example.com/review"}),n("strong",[" verified"]),n("code",["abc123"])])])
             artifact={"version":1,"node":n("div",[n("p",["test4"]),n("p",["test4 正常受信。"]),n("p",["test5"]),rich])}
-            frame["sequence"]=5
+            old_frame={**frame,"sequence":5,"renderedTail":{"text":"test4\n\ntest4 正常受信。\n\ntest5\n\ntest5 正常受信。 (older observed version)","truncated":False}}
+            # Use a fresh capture session: the old live lease must not affect
+            # the durable mixed-format regression.
+            old_frame["session"]="00000000-0000-4000-8000-000000000010"
+            subprocess.run(["node","--input-type=module","-e",
+                "import {putLiveFrame,LIVE_TTL} from './product/packages/transcript-storage/src/live.mjs';await putLiveFrame(process.argv[1],JSON.parse(process.argv[2]),Date.now()-LIVE_TTL-2000);",
+                str(tmp),json.dumps(old_frame)],cwd=ROOT.parents[2],check=True,timeout=30)
+            frame["sequence"]=6
             frame["renderedTail"]={"text":"", "truncated":False,"presentation":artifact}
             subprocess.run(["node","--input-type=module","-e",
                 "import {putLiveFrame,LIVE_TTL} from './product/packages/transcript-storage/src/live.mjs';import {renderedSurfaceText} from './product/packages/transcript-core/src/rendered-surface.mjs';const f=JSON.parse(process.argv[2]);f.renderedTail.text=renderedSurfaceText(f.renderedTail.presentation);await putLiveFrame(process.argv[1],f,Date.now()-LIVE_TTL-1000);",
                 str(tmp),json.dumps(frame)],cwd=ROOT.parents[2],check=True,timeout=30)
             until(lambda:js("return !!document.querySelector('.unbound-tail .structured-rendered h2') && document.querySelector('.unbound-tail .structured-rendered h2').textContent==='test5 正常受信。'"),"structured durable recovery replaces plain text")
             assert js("const t=document.querySelector('.unbound-tail .table-scroll table');return t.rows.length===2 && t.rows[1].cells.length===2 && t.rows[1].cells[1].textContent==='358'")
+            assert js("const e=document.querySelector('.unbound-tail .recovery-variants');return !!e && e.textContent.includes('older observed version')")
+            assert js("return document.querySelector('.unbound-tail .message-meta').textContent.includes('2 observed versions')")
             assert js("const g=document.querySelector('.unbound-tail .rich-grid');return getComputedStyle(g).display==='grid' && g.children[0].getBoundingClientRect().top===g.children[1].getBoundingClientRect().top")
             assert js("const a=document.querySelector('.unbound-tail a');return a.href==='https://example.com/review' && a.rel==='noopener noreferrer'")
             assert js("return document.querySelector('.unbound-tail strong').textContent.includes('verified') && document.querySelector('.unbound-tail code').textContent==='abc123'")

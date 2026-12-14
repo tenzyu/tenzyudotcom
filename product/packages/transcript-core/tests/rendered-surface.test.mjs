@@ -49,3 +49,20 @@ test('line projection retains breaks and inline ordering without interpreting Ma
   const x={version:1,node:n('div',[n('p',['a',n('br',[]),'b']),n('p',['literal **text** ',n('strong',['actual bold'])])])};
   assert.equal(renderedSurfaceText(x),'a\n\nb\n\nliteral **text** actual bold');
 });
+
+test('legacy text plus a changed structured recapture must not erase either response',()=>{
+  const old={key:'legacy',text:tail.text.replace('Results','Results from earlier capture').replace('Next action','Next action (earlier)'),observedAt:'2026-01-01T00:00:00Z'};
+  const rich={key:'rich',text:tail.text,presentation:artifact,observedAt:'2026-01-02T00:00:00Z'};
+  const result=recoverRenderedExcerpts(entries,[old,rich]);
+  assert.equal(result.length,2);
+  assert.ok(result.every(r=>r.sourceObservation==='rich'&&r.presentation&&r.variantCount===2&&r.alternatives[0].sourceObservation==='legacy'));
+  assert.deepEqual(result,recoverRenderedExcerpts(entries,[rich,old]));
+});
+test('identical response text in distinct anchored intervals preserves each actual subtree',()=>{
+  const repeated={version:1,node:n('div',[n('p',[prompt1]),n('h2',['Same answer']),n('p',[prompt2]),n('strong',['Same answer'])])};
+  const text=renderedSurfaceText(repeated);
+  const result=recoverRenderedExcerpts(entries,[{key:'repeated',text,presentation:repeated,observedAt:'2026-01-01T00:00:00Z'}]);
+  assert.equal(result.length,2);
+  assert.deepEqual(result[0].presentation.node,n('div',[n('h2',['Same answer'])]));
+  assert.deepEqual(result[1].presentation.node,n('div',[n('strong',['Same answer'])]));
+});

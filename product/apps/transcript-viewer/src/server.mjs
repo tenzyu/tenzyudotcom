@@ -69,7 +69,7 @@ export async function startViewer(directory,port=0,{progress}={}){
   }
   async function renderedRecovery(model){
     const {legacy,observations,excerpts}=await renderedBundle(model);
-    return {legacy,excerpts,count:observations.length,latest:model.active.length?null:observations.at(-1)??null};
+    return {legacy,excerpts,count:observations.length,latest:observations.at(-1)??null};
   }
   function project(index,group,mode='view'){
     const work=projectionTail.then(async()=>{

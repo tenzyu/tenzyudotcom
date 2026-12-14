@@ -69,10 +69,12 @@ function selectRange(tree,start,end){
 export function createRenderedExcerptSelector(artifact){
   if(!artifact)return ()=>null;
   const {text,offsets,tree}=indexed(artifact);
-  return excerpt=>{
+  return (excerpt,offset)=>{
     if(!excerpt)return null;
-    const start=text.indexOf(excerpt);
-    if(start<0||text.indexOf(excerpt,start+1)>=0)return null;
+    // The already matched prompt interval disambiguates repeated answer text.
+    const start=offset??text.indexOf(excerpt);
+    if(!Number.isSafeInteger(start)||start<0||text.slice(start,start+excerpt.length)!==excerpt||
+      offset===undefined&&text.indexOf(excerpt,start+1)>=0)return null;
     const node=selectRange(tree,offsets[start],offsets[start+excerpt.length-1]+1);
     if(!node||typeof node==='string')return null;
     const result=validateArtifact({version:1,node});

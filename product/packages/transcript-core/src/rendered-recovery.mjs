@@ -1,9 +1,34 @@
 import {plainPrompt,normalizeEvidence,cleanRenderedExcerpt,hasReadableAssistant} from './rendered-evidence.mjs';
 import {createRenderedExcerptSelector} from './rendered-surface.mjs';
 
+const lexical=(a,b)=>a<b?-1:a>b?1:0;
+const boundaryRank=row=>row.boundary==='next-known-prompt'?1:0;
+const preference=(a,b)=>boundaryRank(b.row)-boundaryRank(a.row)||
+  Number(!!b.row.presentation)-Number(!!a.row.presentation)||
+  b.text.length-a.text.length||lexical(b.row.observedAt,a.row.observedAt)||
+  lexical(a.row.sourceObservation,b.row.sourceObservation);
+
+// Resolve a display preference, NOT provider identity. Incompatible evidence
+// must not erase a readable candidate; preserve it as an explicitly unverified
+// alternative. All raw observations remain available independently.
+function resolveCandidates(byText){
+  const variants=[...byText.values()];
+  const strongest=Math.max(...variants.map(v=>boundaryRank(v.row)));
+  const ordered=variants.filter(v=>boundaryRank(v.row)===strongest).sort((a,b)=>lexical(a.text,b.text));
+  // An intermediate hydration or stream state can be a strict prefix.
+  // Select a maximal interval, rather than the shortest observed state.
+  const maximal=ordered.filter((v,i)=>!ordered[i+1]?.text.startsWith(v.text));
+  const primary=maximal.sort(preference)[0];
+  const alternatives=variants.filter(v=>v!==primary).sort(preference);
+  // All raw observations are exported separately. Bound duplicate excerpt
+  // payloads and report the actual number of observed textual variants.
+  return {...primary.row,variantCount:variants.length,alternatives:alternatives.slice(0,3).map(v=>v.row)};
+}
+
 // A matching prompt is an anchor, not an assistant identity. Require two
 // consecutive unique archived user prompts in the observed order. A terminal
-// excerpt has no verified end boundary. Keep conflicting variants unbound.
+// excerpt has no verified end boundary. Ambiguous anchors remain raw; multiple
+// independently matched intervals remain readable with explicit uncertainty.
 export function recoverRenderedExcerpts(entries,observations,known=entries){
   const users=entries.filter(e=>e.message.role==='user');
   const owners=new Map();
@@ -33,24 +58,22 @@ export function recoverRenderedExcerpts(entries,observations,known=entries){
   }
   if(user&&!answered)missing.add(user.id);
   const candidates=new Map();
-  function offer(index,raw,observation,boundary,select){
+  function offer(index,start,end,observation,boundary,select){
     const anchor=eligible.get(index);if(!anchor||!missing.has(anchor.e.id))return;
     if(anchor.e.message.createdAt&&Date.parse(observation.observedAt)<Date.parse(anchor.e.message.createdAt))return;
-    const text=cleanRenderedExcerpt(raw);if(!text)return;
-    const presentation=select(text);
+    const raw=observation.text.slice(start,end),text=cleanRenderedExcerpt(raw);if(!text)return;
+    const presentation=select(text,start+raw.indexOf(text));
     const row={anchorId:anchor.e.message.providerId,prompt:anchor.prompt,text,observedAt:observation.observedAt,sourceObservation:observation.key,identity:'unverified',boundary,...(presentation?{presentation}:{})};
-    const previous=candidates.get(index);
-    if(previous===null)return;
-    if(!previous){candidates.set(index,row);return;}
-    const old=normalizeEvidence(previous.text),next=normalizeEvidence(text);
-    if(next===old){if((boundary==='next-known-prompt'&&previous.boundary!==boundary)||boundary===previous.boundary&&row.presentation&&!previous.presentation)candidates.set(index,row);return;}
-    if(previous.boundary==='next-known-prompt'&&boundary==='next-known-prompt'){candidates.set(index,null);return;}
-    if(next.startsWith(old+' ')||text.startsWith(previous.text)){if(previous.boundary==='next-known-prompt'&&boundary!==previous.boundary)return;candidates.set(index,row);}
-    else if(!(old.startsWith(next+' ')||previous.text.startsWith(text)))candidates.set(index,null);
+    const normalized=normalizeEvidence(text);
+    let byText=candidates.get(index);if(!byText)candidates.set(index,byText=new Map());
+    const candidate={row,text:normalized},previous=byText.get(normalized);
+    if(!previous||preference(candidate,previous)<0)byText.set(normalized,candidate);
   }
   for(const observation of observations){
     const lines=observation.text.split('\n'),normalized=lines.map(normalizeEvidence),positions=new Map();
     const select=createRenderedExcerptSelector(observation.presentation);
+    const offsets=[0];for(const line of lines)offsets.push(offsets.at(-1)+line.length+1);
+    offsets[offsets.length-1]=observation.text.length;
     for(let start=0;start<lines.length;start++){
       const first=normalized[start];if(!first)continue;
       const options=prefixes.get(first.split(' ')[0]);if(!options)continue;
@@ -75,10 +98,10 @@ export function recoverRenderedExcerpts(entries,observations,known=entries){
     for(let n=0;n+1<ordered.length;n++){
       const [i,left]=ordered[n],[j,right]=ordered[n+1];
       if(j!==i+1||left.end>=right.start)continue;
-      offer(i,lines.slice(left.end+1,right.start).join('\n'),observation,'next-known-prompt',select);
+      offer(i,offsets[left.end+1],offsets[right.start],observation,'next-known-prompt',select);
       if(n+2===ordered.length&&j===users.length-1)
-        offer(j,lines.slice(right.end+1).join('\n'),observation,'tail-end-unverified',select);
+        offer(j,offsets[right.end+1],observation.text.length,observation,'tail-end-unverified',select);
     }
   }
-  return [...candidates].sort((a,b)=>a[0]-b[0]).flatMap(([,row])=>row?[row]:[]);
+  return [...candidates].sort((a,b)=>a[0]-b[0]).map(([,byText])=>resolveCandidates(byText));
 }

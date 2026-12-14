@@ -23,3 +23,5 @@
 
 /* Both Markdown and rendered presentation use the reading typography and the existing layout tokens. */
 .rendered-presentation{min-width:0;overflow-wrap:anywhere}.rendered-size-small{font-size:12px;color:var(--muted-text)}.rendered-size-large{font-size:1.2em;font-weight:650}.rendered-size-metric{font-size:1.7em;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums}.rendered-strong{font-weight:650}.rendered-presentation .rich-grid>*,.presentation-artifact .rich-grid>*{min-width:0}.rendered-presentation svg{display:block;max-width:100%;height:auto}
+
+.recovery-variants{margin-top:10px;color:var(--muted-text);font-size:12px}.recovery-variants>summary{cursor:pointer}.recovery-variant{margin:10px 0;padding:10px 0;border-top:1px solid var(--line)}.recovery-variants .markdown{color:var(--text);font-size:14px;margin-top:6px}

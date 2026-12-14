@@ -201,6 +201,17 @@ test('durable rendered recovery survives a live lease and reconciles after provi
   const merged=await get('/api/conversation/export'+q);
   assert.deepEqual(merged.renderedEvidence.excerpts,recovered.excerpts);
   assert.equal(merged.capture.messageCount,2);
+  // A later rich capture may project different text (UI/layout changes).
+  // It must not erase the previously readable two-turn recovery.
+  const {renderedSurfaceText}=await import('../../../packages/transcript-core/src/rendered-surface.mjs');
+  const n=(tag,children)=>[tag,{},children];
+  const presentation={version:1,node:n('div',[n('p',[prompt1]),n('h2',['First answer (recaptured)']),n('p',[prompt2]),n('table',[n('tbody',[n('tr',[n('td',['Second answer']),n('td',['42'])])])])])};
+  await putLiveFrame(dir,{session:'00000000-0000-4000-8000-000000000002',conversationId:id,sequence:1,title:'Rendered only',source:'waiting',generating:false,rows:[],renderedTail:{text:renderedSurfaceText(presentation),presentation,truncated:false}},now+1);
+  const recaptured=await get('/api/rendered-recovery?id='+id);
+  assert.equal(recaptured.excerpts.length,2);
+  assert.ok(recaptured.excerpts.every(r=>r.presentation&&r.variantCount===2&&r.alternatives.length===1));
+  assert.equal(recaptured.latest.format,'presentation-v1');
+  assert.deepEqual((await get('/api/conversation/export'+q)).renderedEvidence.excerpts,recaptured.excerpts);
   const complete=structuredClone(s);
   complete.id='complete';complete.exportedAt='2026-02-01T00:00:00Z';complete.capture.method='observed-network';
   complete.messages.m2={...structuredClone(s.messages.m0),role:'assistant',providerId:'3'};complete.messages.m2.parts[0].text='First answer';
