@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,readdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {writeObservation} from '../src/index.mjs';
+import {presentationContext,storePresentation,loadPresentation} from '../src/presentation-store.mjs';
+test('presentation CAS binds source bytes, preserves exact materialization and deduplicates',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'presentation-cas-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const s={schemaVersion:1,id:'s',source:{provider:'chatgpt',conversationId:'c'},title:'Fixture',createdAt:null,updatedAt:null,exportedAt:'2026-01-01T00:00:00Z',capture:{method:'observed-network',freshness:'unverified',rawRecordCount:1},coverage:{activePath:'partial',revisions:'not-loaded',assets:'unavailable'},messages:{m0:{providerId:'a',role:'assistant',createdAt:null,parentProviderId:null,hasVersions:false,parts:[{kind:'markdown',text:'<card><text>README.md</text><text>RESUME.md</text><text>design-contract.md</text></card>',language:null,availability:'inline'}]}},activePath:['m0'],revisions:[]};
+  const {digest}=await writeObservation(dir,s);
+  const [ref]=await presentationContext(dir,digest,'m0',0);
+  const artifact={version:1,node:['section',{},[['strong',{},['README.md']],['div',{},['RESUME.md']],['div',{},['design-contract.md']]]]};
+  await storePresentation(dir,ref.reference,artifact);
+  await storePresentation(dir,ref.reference,artifact);
+  assert.deepEqual(await loadPresentation(dir,ref.reference),artifact);
+  assert.equal((await readdir(join(dir,'.assets','objects'))).length,1);
+  const updated=structuredClone(s);updated.messages.m0.parts[0].text+=' revised';
+  const next=await writeObservation(dir,updated),[nextRef]=await presentationContext(dir,next.digest,'m0',0);
+  assert.equal(await loadPresentation(dir,nextRef.reference),null);
+  await assert.rejects(()=>storePresentation(dir,nextRef.reference,{version:1,node:['script',{},['README.md']]}));
+});

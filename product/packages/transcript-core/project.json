@@ -1,0 +1,29 @@
+{
+  "name": "transcript-core",
+  "projectType": "library",
+  "sourceRoot": "product/packages/transcript-core/src",
+  "tags": [
+    "type:library",
+    "runtime:pure"
+  ],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node --test product/packages/transcript-core/tests/*.test.mjs"
+      }
+    },
+    "check": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "test"
+      ]
+    },
+    "verify": {
+      "executor": "nx:noop",
+      "dependsOn": [
+        "check"
+      ]
+    }
+  }
+}
