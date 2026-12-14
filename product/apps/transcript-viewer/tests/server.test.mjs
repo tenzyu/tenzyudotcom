@@ -227,3 +227,46 @@ test('durable rendered recovery survives a live lease and reconciles after provi
   assert.equal(repaired.completeness.freshness,'unverified');
   assert.equal((await get('/api/rendered-observations?id='+id))[0].text,text);
 });
+
+test('singular native tree reaches the durable Viewer and merged export without DOM message IDs',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-native-tree-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {createAutoArchive}=await import('../../transcript-exporter/src/auto-archive.mjs');
+  const {startReceiver}=await import('../../transcript-exporter/native/receiver.mjs');
+  const token='a'.repeat(64),receiver=await startReceiver({directory:dir,token,port:0});
+  t.after(()=>new Promise(resolve=>receiver.close(resolve)));
+  const endpoint='http://127.0.0.1:'+receiver.address().port+'/v1/snapshots';
+  const uuid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const id=uuid(9),u=uuid(1),a=uuid(2),other=uuid(3);
+  const msg=(id,role,text)=>({id,author:{role},recipient:'all',channel:role==='user'?null:'final',
+    content:{content_type:'text',parts:[text]},metadata:{}});
+  const n=(id,parent,children,message=null)=>({id,parent,children,message});
+  const answer='## Native answer\n\n| Metric | Value |\n|---|---|\n| Good | 42 |';
+  const raw={conversation_id:id,current_node:a,title:'Tree fixture',mapping:{
+    root:n('root',null,[u]),[u]:n(u,'root',[a,other],msg(u,'user','Question')),
+    [a]:n(a,u,[],msg(a,'assistant',answer)),[other]:n(other,u,[],msg(other,'assistant','Alternative branch'))
+  }};
+  const archive=createAutoArchive({url:()=> 'https://chatgpt.com/c/'+id,
+    read:()=>({conversationId:id,rows:[]}),
+    enqueue:async snapshot=>{
+      const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(snapshot)});
+      assert.equal(response.status,200);
+      return (await response.json()).digest;
+    }});
+  assert.equal(archive.receive({url:'https://chatgpt.com/backend-api/conversation/'+id,method:'GET',status:200,response:JSON.stringify(raw)}),true);
+  const receipt=await archive.reconcile();
+  assert.equal(receipt.coverage,'observed-complete');assert.equal(archive.cursor(),null);
+  const server=await startViewer(dir);t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port,q='?provider=chatgpt&id='+id;
+  const get=async path=>{const response=await fetch(base+path);assert.equal(response.status,200);return response.json();};
+  const view=await get('/api/conversation'+q),merged=await get('/api/conversation/export'+q);
+  assert.deepEqual(merged.activePath.map(k=>merged.messages[k].providerId),[u,a]);
+  assert.equal(merged.messages[merged.activePath.at(-1)].parts[0].text,answer);
+  assert.equal(merged.renderedEvidence.completeness.turns.providerBacked,1);
+  assert.equal(merged.renderedEvidence.completeness.status,'observed-path');
+  assert.equal(merged.renderedEvidence.completeness.freshness,'unverified');
+  assert.equal(view.paths.length,2);
+  assert.ok(view.entities.some(e=>e.message.providerId===other));
+  assert.ok(!JSON.stringify(merged.messages).includes('Alternative branch'));
+  const original=await get('/api/archive?id='+receipt.digest);
+  assert.equal(original.messages[original.revisions[0].paths[0][0]].providerId,other);
+});

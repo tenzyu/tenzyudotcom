@@ -1,6 +1,6 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-const version='0.6.3';
+const version='0.6.4';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const outdir=process.argv[2]??root+'dist';
 await mkdir(outdir,{recursive:true});

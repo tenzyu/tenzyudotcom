@@ -96,3 +96,68 @@ test('observed tool activity and attachment metadata retain content without priv
   assert.ok(!JSON.stringify(s).includes('PRIVATE'));
   assert.deepEqual(parseSnapshot(JSON.stringify(s)),s);
 });
+
+const treeUrl='https://chatgpt.com/backend-api/conversation/'+conversationId;
+const treeNode=(key,parent,children,message=null)=>({id:key,parent,children,message});
+function treeFixture(){
+  return {conversation_id:conversationId,title:'Tree fixture',create_time:1,update_time:2,current_node:'leaf',
+    mapping:{
+      root:treeNode('root',null,['prompt']),
+      prompt:treeNode('prompt','root',['hidden','alternative'],msg(1,'user','Question')),
+      hidden:treeNode('hidden','prompt',['leaf'],msg(2,'assistant','PRIVATE',{channel:'analysis'})),
+      leaf:treeNode('leaf','hidden',[],msg(3,'assistant','**Answer**\n\n| Metric | Count |\n|---|---|\n| Good | 42 |')),
+      alternative:treeNode('alternative','prompt',['alternative-leaf'],msg(4,'assistant','Other branch')),
+      'alternative-leaf':treeNode('alternative-leaf','alternative',[],msg(5,'user','Follow up'))
+    }};
+}
+test('Hansard-observed singular conversation route admits only the exact GET detail endpoint',()=>{
+  assert.deepEqual(matchRequest(capture(null,treeUrl)),{conversationId,kind:'tree',cursor:null});
+  for(const url of [treeUrl+'?num_turns=10',treeUrl+'/textdocs',treeUrl+'/messages',treeUrl+'#x',treeUrl.replace('chatgpt.com','other.invalid'),treeUrl.replace(conversationId,'not-an-id')])
+    assert.equal(matchRequest(capture(null,url)),null);
+  assert.equal(matchRequest({...capture(null,treeUrl),method:'POST'}),null);
+});
+test('tree decoder follows explicit current_node ancestry, preserves Markdown and alternative branches, excludes private nodes',async()=>{
+  const raw=treeFixture(),s=run([capture(raw,treeUrl)]);
+  assert.equal(s.coverage.activePath,'observed-complete');
+  assert.equal(s.coverage.revisions,'partial');
+  assert.equal(s.capture.rawRecordCount,6);
+  assert.deepEqual(visible(s).map(m=>m.providerId),[id(1),id(3)]);
+  assert.equal(visible(s)[1].parentProviderId,id(1));
+  assert.match(visible(s)[1].parts[0].text,/\| Good \| 42 \|/);
+  assert.equal(s.revisions.length,1);
+  assert.equal(s.messages[s.revisions[0].anchorMessageId].providerId,id(3));
+  const branch=s.revisions[0].paths[0].map(k=>s.messages[k]);
+  assert.deepEqual(branch.map(m=>m.providerId),[id(4),id(5)]);
+  assert.equal(branch[0].parentProviderId,id(1));assert.equal(branch[1].parentProviderId,id(4));
+  assert.ok(!JSON.stringify(s).includes('PRIVATE'));
+  const reversed={...raw,mapping:Object.fromEntries(Object.entries(raw.mapping).reverse())};
+  reversed.mapping.prompt.children.reverse();
+  assert.equal(await semanticDigest(s),await semanticDigest(run([capture(reversed,treeUrl)])));
+  assert.deepEqual(parseSnapshot(JSON.stringify(s)),s);
+});
+test('malformed tree identity, missing edges, cycles and unrecognized shape cannot be interpreted as history',()=>{
+  const wrong=treeFixture();wrong.conversation_id=id(9999);
+  const missing=treeFixture();delete missing.mapping.hidden;
+  const orphan=treeFixture();orphan.mapping.root.children=[];
+  const cycle=treeFixture();cycle.mapping.root.parent='leaf';cycle.mapping.leaf.children=['root'];
+  const repeated=treeFixture();repeated.mapping.alternative.message.id=id(3);
+  for(const raw of [wrong,missing,orphan,cycle,repeated,{mapping:{},current_node:'root'},payload([msg(1)])])
+    assert.throws(()=>run([capture(raw,treeUrl)]));
+  const raw=treeFixture();raw.current_node='missing';assert.throws(()=>run([capture(raw,treeUrl)]));
+  assert.throws(()=>run([capture(treeFixture(),treeUrl),capture(payload([msg(1)]))]),/Conflicting capture/);
+});
+test('explicit ongoing generation is deferred; abandoned alternative branch does not block a finished active path',()=>{
+  const raw=treeFixture();
+  raw.mapping.leaf.message.status='in_progress';
+  assert.throws(()=>run([capture(raw,treeUrl)]),e=>e.code==='generating');
+  raw.mapping.leaf.message.status='finished_successfully';raw.mapping.leaf.message.end_turn=true;
+  raw.mapping.alternative.message.status='in_progress';
+  assert.equal(run([capture(raw,treeUrl)]).coverage.activePath,'observed-complete');
+});
+test('legacy public terminal text is recognized without admitting hidden or ambiguous null-channel content',()=>{
+  const raw=treeFixture();
+  raw.mapping.leaf.message.channel=null;raw.mapping.leaf.message.status='finished_successfully';raw.mapping.leaf.message.end_turn=true;
+  assert.equal(visible(run([capture(raw,treeUrl)])).at(-1).providerId,id(3));
+  raw.mapping.leaf.message.metadata.is_visually_hidden_from_conversation=true;
+  assert.deepEqual(visible(run([capture(raw,treeUrl)])).map(m=>m.providerId),[id(1)]);
+});

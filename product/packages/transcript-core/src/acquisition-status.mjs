@@ -7,7 +7,7 @@ export const NETWORK_EVENTS=Object.freeze([
   'stream-observed','stream-unsupported','stream-failed'
 ]);
 export const NATIVE_ASSEMBLY=Object.freeze(['waiting','assembly-rejected','queue-pending','queue-rejected','queued']);
-export const NATIVE_REJECTIONS=Object.freeze(['none','scope','body','json','schema','budget']);
+export const NATIVE_REJECTIONS=Object.freeze(['none','scope','body','json','schema','budget','generating']);
 const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=1e9;
 const bool=v=>typeof v==='boolean';
 export const emptyNetworkCounts=()=>Object.fromEntries(NETWORK_EVENTS.map(k=>[k,0]));
@@ -35,6 +35,7 @@ export function acquisitionFinding(status){
   const {native,network,stream,delivery}=status;
   if(native.assembly==='queue-rejected')return 'Provider snapshot observed; local queue rejected it';
   if(native.assembly==='assembly-rejected')return 'Provider responses observed; history assembly rejected';
+  if(native.lastRejection==='generating')return 'Provider conversation tree still generating; waiting for a later observed response';
   if(native.lastRejection!=='none'&&native.accepted===0)return 'Provider response rejected at admission ('+native.lastRejection+')';
   if(native.assembly==='queue-pending')return 'Provider snapshot observed; queue acknowledgement pending';
   if(native.assembly==='queued'||stream.completed>0){
