@@ -1,39 +1,74 @@
-// The source page owns layout. Only visible text is observed here; no styles,
-// markup, provider IDs, role inference, form values or hidden content are copied.
-const omit=new Set('script style link meta iframe object embed canvas svg video audio input textarea select option form button nav aside header footer template noscript details dialog'.split(' '));
-const roles=new Set('navigation banner contentinfo dialog textbox button menu toolbar search complementary'.split(' '));
+import {captureHTMLShape,captureArtifact,visible,excluded} from './presentation-collector.mjs';
+import {artifactText,ARTIFACT_MAX_NODES} from '../../../packages/transcript-core/src/presentation-artifact.mjs';
+import {renderedSurfaceText,validateRenderedTail,RENDERED_TEXT_LIMIT,RENDERED_TAIL_BYTES} from '../../../packages/transcript-core/src/rendered-surface.mjs';
+
 export function captureRenderedTail(document){
   const roots=[...document.querySelectorAll('main,[role="main"]')].filter(n=>!n.parentElement?.closest('main,[role="main"]'));
   if(roots.length!==1)return null;
-  const root=roots[0],parts=[];let remaining=24000,visited=0,truncated=false;
-  // A rendered composer is an end boundary, not conversation content. Ignore
-  // everything that follows it in DOM order, including app disclaimer text.
-  const editors=[...document.querySelectorAll('textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[aria-hidden="true"]')&&document.defaultView.getComputedStyle(el).visibility==='visible');
+  const root=roots[0],win=document.defaultView;
+  const editors=[...document.querySelectorAll('textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')].filter(el=>el.getClientRects().length&&!el.closest('[hidden],[aria-hidden="true"]')&&win.getComputedStyle(el).visibility==='visible');
   const innermost=editors.filter(el=>!editors.some(other=>el!==other&&el.contains(other)));
   const editor=innermost.length===1?innermost[0]:null;
+  return captureRenderedSurface(root,{editor});
+}
+
+// The same DOM content model is available to the unbound tail and identified
+// rendered previews. The observation boundary, not its representation, varies.
+export function captureRenderedSurface(root,{editor=null,maxText=RENDERED_TEXT_LIMIT,maxBytes=RENDERED_TAIL_BYTES}={}){
+  const win=root.ownerDocument.defaultView;
+  let remaining=maxText,visited=0,count=0,truncated=false;
   function visit(node,depth){
-    if(remaining<=0||++visited>20000||depth>80){truncated=true;return;}
-    if(editor&&node!==editor&&!node.contains(editor)&&(editor.compareDocumentPosition(node)&4))return;
+    if(remaining<=0||++visited>20000||count>=ARTIFACT_MAX_NODES-1||depth>46){truncated=true;return null;}
+    if(editor&&node!==editor&&!node.contains(editor)&&(editor.compareDocumentPosition(node)&4))return null;
     if(node.nodeType===3){
-      const text=node.nodeValue??'';
+      const text=node.nodeValue??'';if(!text)return null;
       if(text.length>remaining)truncated=true;
-      const value=text.slice(-remaining);remaining-=value.length;parts.push(value);return;
+      const value=text.slice(-remaining);remaining-=value.length;count++;return value;
     }
-    if(node.nodeType!==1)return;
-    const el=node,tag=el.localName.toLowerCase();
-    if(omit.has(tag)||roles.has(el.getAttribute('role'))||el.hidden||el.getAttribute('aria-hidden')==='true'||el.hasAttribute('contenteditable'))return;
-    const style=document.defaultView.getComputedStyle(el);
-    if(style.display==='none'||style.visibility!=='visible'||style.opacity==='0'||style.contentVisibility==='hidden')return;
+    if(node.nodeType!==1)return null;
+    const el=node,tag=el.localName.toLowerCase(),cs=win.getComputedStyle(el);
+    if(excluded(el)||!visible(el,cs)||tag==='img')return null;
     const rect=el.getBoundingClientRect();
-    if(style.display!=='contents'&&rect.width<=1&&rect.height<=1&&style.overflow==='hidden')return;
-    const block=!['inline','contents'].includes(style.display)||tag==='br';
-    if(block)parts.push('\n');
-    for(let i=el.childNodes.length-1;i>=0;i--){if(remaining<=0||visited>20000){truncated=true;break;}visit(el.childNodes[i],depth+1);}
-    if(block)parts.push('\n');
+    if(cs.display!=='contents'&&rect.width<=1&&rect.height<=1&&cs.overflow==='hidden')return null;
+    if(tag==='svg'){
+      if(rect.width<40||rect.height<25)return null;
+      try{
+        const result=captureArtifact(el,[]).node;
+        function nodes(n){return typeof n==='string'?1:1+n[2].reduce((sum,c)=>sum+nodes(c),0);}
+        const n=nodes(result),length=artifactText(result).length;
+        if(count+n>=ARTIFACT_MAX_NODES-1||length>remaining){truncated=true;return null;}
+        count+=n;remaining-=length;return result;
+      }catch{return null;}
+    }
+    const [out,attrs]=captureHTMLShape(el,cs),children=[];
+    count++;
+    for(let i=el.childNodes.length-1;i>=0;i--){
+      if(remaining<=0||visited>=20000||count>=ARTIFACT_MAX_NODES-1){truncated=true;break;}
+      const child=visit(el.childNodes[i],depth+1);if(child!==null)children.push(child);
+    }
+    if(!children.length&&!['hr','br'].includes(out))return null;
+    return [out,attrs,children.reverse()];
   }
-  visit(root,0);
-  const text=parts.reverse().join('').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(-24000).replace(/(?:^|\n)\s*(?:ChatGPT は間違えることがあります。重要な情報は確認してください。|ChatGPT can make mistakes\. Check important info\.)\s*$/u,'').trim();
-  return text?{text,truncated}:null;
+  let node=visit(root,0);if(!node)return null;
+  // Prune the oldest branches when the text/transport budget is reached.
+  // Never silently replace a structured observation with lossy plain text.
+  function prune(n){
+    if(typeof n==='string')return n.length>1?n.slice(Math.ceil(n.length/2)):null;
+    if(n[0]==='svg')return null;
+    const children=n[2];if(!children.length)return null;
+    if(children.length>1)return [n[0],n[1],children.slice(Math.max(1,Math.floor(children.length/4)))];
+    const child=prune(children[0]);return child===null?null:[n[0],n[1],[child]];
+  }
+  const encoder=new TextEncoder();
+  while(node&&typeof node!=='string'){
+    const presentation={version:1,node},text=renderedSurfaceText(presentation);
+    if(!text)return null;
+    const result={text,truncated,presentation};
+    if(text.length<=maxText&&encoder.encode(JSON.stringify(result)).length<=maxBytes)
+      return validateRenderedTail(result);
+    node=prune(node);truncated=true;
+  }
+  return null;
 }
 export function createTailReader(document){
   let root=null,scope=null,cache=null,dirty=true,last=0,observer=null;

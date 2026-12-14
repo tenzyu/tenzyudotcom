@@ -169,6 +169,21 @@ def main():
                     serialized=json.dumps(surface())
                     assert "PRIVATE_HIDDEN" not in serialized and "PRIVATE_DRAFT" not in serialized
                     assert "Resolved graph" not in serialized
+                    # The composer boundary excludes the graph above. Before
+                    # it, semantic HTML and resolved layout must be captured.
+                    js("""document.querySelector('main form').insertAdjacentHTML('beforebegin','<section><h2>Rich heading</h2><p><strong>Verified</strong> <code>abc123</code> <a href="https://example.com/review">Review</a></p><div style="display:grid;grid-template-columns:1fr 1fr"><div>Accepted 16</div><div>Deferred 45</div></div><table><thead><tr><th>Metric</th><th>Count</th></tr></thead><tbody><tr><td>Resources</td><td>358</td></tr></tbody></table></section>')""")
+                    until(lambda:surface() and "Rich heading" in surface()["text"] and surface().get("presentation"),"identity-free semantic surface")
+                    def nodes(n):
+                        if isinstance(n,list):
+                            yield n
+                            for child in n[2]:yield from nodes(child)
+                    tree=list(nodes(surface()["presentation"]["node"]))
+                    assert any(n[0]=="h2" for n in tree)
+                    assert any(n[0]=="strong" for n in tree)
+                    assert any(n[0]=="code" for n in tree)
+                    assert any(n[0]=="a" and n[1].get("href")=="https://example.com/review" for n in tree)
+                    assert any(n[0]=="table" for n in tree) and sum(n[0]=="td" for n in tree)==2
+                    assert any(n[1].get("data-layout")=="grid-2" for n in tree)
                     js("document.querySelector('main form').remove();document.querySelector('main').insertAdjacentHTML('beforeend','<div>Before composer</div><textarea></textarea><div>PRIVATE_COMPOSER_FOOTER</div>')")
                     until(lambda:surface() and "Before composer" in surface()["text"],"composer boundary")
                     assert "PRIVATE_COMPOSER_FOOTER" not in surface()["text"]

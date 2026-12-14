@@ -75,11 +75,17 @@ function addFavorites(db){db.exec('ALTER TABLE labels ADD COLUMN favorite INTEGE
 function createRenderedObservations(db){
   db.exec("CREATE TABLE IF NOT EXISTS rendered_observations(key TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,title TEXT NOT NULL,observed_at TEXT NOT NULL,session TEXT NOT NULL,sequence INTEGER NOT NULL,truncated INTEGER NOT NULL,body BLOB NOT NULL,size INTEGER NOT NULL) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS rendered_observations_conversation ON rendered_observations(conversation_id,observed_at,key); PRAGMA user_version=7;");
 }
+function addRenderedFormat(db){
+  if(!db.prepare('PRAGMA table_info(rendered_observations)').all().some(c=>c.name==='format'))
+    db.exec("ALTER TABLE rendered_observations ADD COLUMN format TEXT NOT NULL DEFAULT 'text-v1' CHECK(format IN ('text-v1','presentation-v1'))");
+  db.exec('PRAGMA user_version=8');
+}
 function migrate(db,version,progress){
-  if(version===6){createRenderedObservations(db);return;}
-  if(version===5){addFavorites(db);createRenderedObservations(db);return;}
-  if(version===3||version===4){createEvidenceTable(db);addFavorites(db);createRenderedObservations(db);return;}
-  if(version===2){createLiveTable(db);createEvidenceTable(db);addFavorites(db);createRenderedObservations(db);return;}
+  if(version===7){addRenderedFormat(db);return;}
+  if(version===6){createRenderedObservations(db);addRenderedFormat(db);return;}
+  if(version===5){addFavorites(db);createRenderedObservations(db);addRenderedFormat(db);return;}
+  if(version===3||version===4){createEvidenceTable(db);addFavorites(db);createRenderedObservations(db);addRenderedFormat(db);return;}
+  if(version===2){createLiveTable(db);createEvidenceTable(db);addFavorites(db);createRenderedObservations(db);addRenderedFormat(db);return;}
   if(version===0){
     db.exec('CREATE TABLE messages(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, preview BLOB); CREATE TABLE observations(digest TEXT PRIMARY KEY, summary TEXT NOT NULL, header BLOB NOT NULL, refs BLOB NOT NULL, original BLOB) WITHOUT ROWID; CREATE TABLE labels(provider TEXT NOT NULL, conversation_id TEXT NOT NULL, group_name TEXT NOT NULL, tags TEXT NOT NULL, PRIMARY KEY(provider,conversation_id)) WITHOUT ROWID; CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;');
   }else if(version===1)db.exec('ALTER TABLE messages ADD COLUMN preview BLOB;');
@@ -99,13 +105,14 @@ function migrate(db,version,progress){
   createEvidenceTable(db);
   addFavorites(db);
   createRenderedObservations(db);
+  addRenderedFormat(db);
 }
 export function databaseBudget(){
   const value=Number(process.env.TRANSCRIPT_DATABASE_MAX_BYTES??defaultBudget);
   if(!Number.isSafeInteger(value)||value<16*1024**2)throw Error('Invalid TRANSCRIPT_DATABASE_MAX_BYTES');
   return value;
 }
-const schemaVersion=7,initializationDeadlineMs=10*60*1000;
+const schemaVersion=8,initializationDeadlineMs=10*60*1000;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=error=>Number.isInteger(error?.errcode)&&[5,6].includes(error.errcode&255);
 async function retryBusy(operation,deadline,progress){

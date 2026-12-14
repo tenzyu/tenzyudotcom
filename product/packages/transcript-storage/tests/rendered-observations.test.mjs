@@ -24,7 +24,7 @@ test('identity-free text is persisted independently of live lease, deduplicated 
   const db=await openStore(dir,{create:true});
   try{
     // Fill logical record budget without creating thousands of large fixtures.
-    const insert=db.prepare('INSERT INTO rendered_observations VALUES (?,?,?,?,?,?,?,?,?)');
+    const insert=db.prepare('INSERT INTO rendered_observations(key,conversation_id,title,observed_at,session,sequence,truncated,body,size) VALUES (?,?,?,?,?,?,?,?,?)');
     for(let i=2;i<RENDERED_OBSERVATION_LIMIT;i++)insert.run('test-'+i,'other','Fixture','2026-01-01T00:00:00Z','session',i,0,Buffer.from('fixture'),1);
   }finally{db.close();}
   assert.deepEqual((await putLiveFrame(dir,frame(4,'new observation'),now+5)).renderedObservation,{saved:false,reason:'rendered-observation-budget'});
@@ -40,7 +40,29 @@ test('v6 database upgrade keeps legacy records and creates an independent observ
   }finally{db.close();}
   await initializeArchive(dir);
   const upgraded=await openStore(dir);
-  try{assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version,7);assert.equal(upgraded.prepare('SELECT text FROM rendered_evidence').get().text,'old evidence');}
+  try{assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version,8);assert.equal(upgraded.prepare('SELECT text FROM rendered_evidence').get().text,'old evidence');}
   finally{upgraded.close();}
   assert.equal((await putLiveFrame(dir,frame(1,'new observation'))).renderedObservation.saved,true);
+});
+
+test('v7 text records keep their identity, structured records preserve the tree after restart',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'rendered-format-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {renderedSurfaceText}=await import('../../transcript-core/src/rendered-surface.mjs');
+  const now=Date.now();
+  const presentation={version:1,node:['div',{},[['h2',{},['Results']],['table',{},[['tbody',{},[['tr',{},[['td',{},['Accepted']],['td',{},['16']]]]]]]]]]};
+  const text=renderedSurfaceText(presentation),legacy=await putLiveFrame(dir,frame(1,text),now);
+  const old=await openStore(dir,{create:true});
+  try{old.exec('ALTER TABLE rendered_observations DROP COLUMN format; PRAGMA user_version=7;');}finally{old.close();}
+  await initializeArchive(dir);
+  const f=frame(2,text);f.renderedTail.presentation=presentation;
+  const rich=await putLiveFrame(dir,f,now+1);
+  assert.equal(rich.renderedObservation.format,'presentation-v1');
+  assert.notEqual(rich.renderedObservation.key,legacy.renderedObservation.key);
+  assert.equal((await putLiveFrame(dir,{...f,sequence:3},now+2)).renderedObservation.changed,false);
+  const rows=await listRenderedObservations(dir,id);
+  assert.deepEqual(rows.map(r=>r.key),[legacy.renderedObservation.key,rich.renderedObservation.key]);
+  assert.equal(rows[0].presentation,undefined);
+  assert.deepEqual(rows[1].presentation,presentation);
+  assert.equal(rows[1].text,text);
+  await assert.rejects(putLiveFrame(dir,{...f,sequence:4,renderedTail:{...f.renderedTail,text:'mismatch'}},now+3),/differs/);
 });

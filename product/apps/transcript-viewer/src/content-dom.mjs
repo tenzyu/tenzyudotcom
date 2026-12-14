@@ -1,8 +1,6 @@
 // Archived text is untrusted. Links are navigation only, never resource loads.
-export function webURL(value){
-  if(typeof value!=='string'||value.length>8192||!/^(?:https?):\/\//i.test(value)||/[\u0000-\u0020\u007f\\]/u.test(value))return null;
-  try{const url=new URL(value);return ['https:','http:'].includes(url.protocol)&&url.hostname&&!url.username&&!url.password?url.href:null;}catch{return null;}
-}
+import {webURL} from '../../../packages/transcript-core/src/web-url.mjs';
+export {webURL};
 export function externalLink(document,value){
   const href=webURL(value);if(!href)return null;
   const anchor=document.createElement('a');

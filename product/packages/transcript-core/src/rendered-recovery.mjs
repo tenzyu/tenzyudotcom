@@ -1,4 +1,5 @@
 import {plainPrompt,normalizeEvidence,cleanRenderedExcerpt,hasReadableAssistant} from './rendered-evidence.mjs';
+import {createRenderedExcerptSelector} from './rendered-surface.mjs';
 
 // A matching prompt is an anchor, not an assistant identity. Require two
 // consecutive unique archived user prompts in the observed order. A terminal
@@ -32,22 +33,24 @@ export function recoverRenderedExcerpts(entries,observations,known=entries){
   }
   if(user&&!answered)missing.add(user.id);
   const candidates=new Map();
-  function offer(index,raw,observation,boundary){
+  function offer(index,raw,observation,boundary,select){
     const anchor=eligible.get(index);if(!anchor||!missing.has(anchor.e.id))return;
     if(anchor.e.message.createdAt&&Date.parse(observation.observedAt)<Date.parse(anchor.e.message.createdAt))return;
     const text=cleanRenderedExcerpt(raw);if(!text)return;
-    const row={anchorId:anchor.e.message.providerId,prompt:anchor.prompt,text,observedAt:observation.observedAt,sourceObservation:observation.key,identity:'unverified',boundary};
+    const presentation=select(text);
+    const row={anchorId:anchor.e.message.providerId,prompt:anchor.prompt,text,observedAt:observation.observedAt,sourceObservation:observation.key,identity:'unverified',boundary,...(presentation?{presentation}:{})};
     const previous=candidates.get(index);
     if(previous===null)return;
     if(!previous){candidates.set(index,row);return;}
     const old=normalizeEvidence(previous.text),next=normalizeEvidence(text);
-    if(next===old){if(boundary==='next-known-prompt'&&previous.boundary!==boundary)candidates.set(index,row);return;}
+    if(next===old){if((boundary==='next-known-prompt'&&previous.boundary!==boundary)||boundary===previous.boundary&&row.presentation&&!previous.presentation)candidates.set(index,row);return;}
     if(previous.boundary==='next-known-prompt'&&boundary==='next-known-prompt'){candidates.set(index,null);return;}
     if(next.startsWith(old+' ')||text.startsWith(previous.text)){if(previous.boundary==='next-known-prompt'&&boundary!==previous.boundary)return;candidates.set(index,row);}
     else if(!(old.startsWith(next+' ')||previous.text.startsWith(text)))candidates.set(index,null);
   }
   for(const observation of observations){
     const lines=observation.text.split('\n'),normalized=lines.map(normalizeEvidence),positions=new Map();
+    const select=createRenderedExcerptSelector(observation.presentation);
     for(let start=0;start<lines.length;start++){
       const first=normalized[start];if(!first)continue;
       const options=prefixes.get(first.split(' ')[0]);if(!options)continue;
@@ -72,9 +75,9 @@ export function recoverRenderedExcerpts(entries,observations,known=entries){
     for(let n=0;n+1<ordered.length;n++){
       const [i,left]=ordered[n],[j,right]=ordered[n+1];
       if(j!==i+1||left.end>=right.start)continue;
-      offer(i,lines.slice(left.end+1,right.start).join('\n'),observation,'next-known-prompt');
+      offer(i,lines.slice(left.end+1,right.start).join('\n'),observation,'next-known-prompt',select);
       if(n+2===ordered.length&&j===users.length-1)
-        offer(j,lines.slice(right.end+1).join('\n'),observation,'tail-end-unverified');
+        offer(j,lines.slice(right.end+1).join('\n'),observation,'tail-end-unverified',select);
     }
   }
   return [...candidates].sort((a,b)=>a[0]-b[0]).flatMap(([,row])=>row?[row]:[]);

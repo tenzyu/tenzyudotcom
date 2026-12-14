@@ -1,9 +1,9 @@
 // Rendered evidence is a distinct acquisition record, not a provider message.
-export const EVIDENCE_MAX_TEXT=24000,EVIDENCE_MAX_BYTES=128*1024;
+import {renderedFooter,RENDERED_TEXT_LIMIT} from './rendered-surface.mjs';
+export const EVIDENCE_MAX_TEXT=RENDERED_TEXT_LIMIT,EVIDENCE_MAX_BYTES=128*1024;
 export const normalizeEvidence=s=>String(s??'').replace(/\s+/gu,' ').trim();
-const disclaimer=/(?:^|\n)\s*(?:ChatGPT は間違えることがあります。(?:重要な情報は確認してください。|ワークスペースのデータはモデルのトレーニングに使用されません。)|ChatGPT can make mistakes\. Check important info\.)\s*$/u;
 export function cleanRenderedExcerpt(text){
-  return text.trim().replace(disclaimer,'').trim().replace(/^(?:(?:思考中|Thinking(?:\.\.\.|…)?|完了しました|Completed)[ \t]*(?:\n|$)\s*)+/u,'').trim();
+  return text.trim().replace(renderedFooter,'').trim().replace(/^(?:(?:思考中|Thinking(?:\.\.\.|…)?|完了しました|Completed)[ \t]*(?:\n|$)\s*)+/u,'').trim();
 }
 
 export function plainPrompt(message){

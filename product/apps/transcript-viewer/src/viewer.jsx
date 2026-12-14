@@ -7,6 +7,8 @@ import {Collapsible,CollapsibleTrigger,CollapsibleContent} from '@tenzyu/ui/coll
 import {Popover,PopoverTrigger,PopoverContent,PopoverTitle} from '@tenzyu/ui/popover';
 import {Archive,Search,ChevronDown,ChevronRight,PanelLeft,FileText,Download,Copy,Check,Code2,Braces,Paperclip,ExternalLink,ArrowDown,Activity,Clock,Upload,X,MessageSquare,AlertCircle,Star,Folder} from 'lucide-react';
 import {renderMarkdown} from './markdown.mjs';
+import {renderPresentation} from './presentation-artifact.mjs';
+import {renderedExcerptPresentation} from '../../../packages/transcript-core/src/rendered-surface.mjs';
 import {evidenceForTimeline,normalizeEvidence} from '../../../packages/transcript-core/src/rendered-evidence.mjs';
 import {artifactBlocks} from '../../../packages/transcript-core/src/rich-source.mjs';
 import {groupAncestors,groupMatches,groupTree,tagCompletions} from '../../../packages/transcript-core/src/organization.mjs';
@@ -39,6 +41,21 @@ const Markdown=memo(function Markdown({text,entry,index,source}){
     return()=>{active=false;window.removeEventListener('transcript-archive-changed',refresh);};
   },[endpoint]);
   useLayoutEffect(()=>{try{host.current.replaceChildren(renderMarkdown(document,text,new Map(saved?.endpoint===endpoint?saved.rows.map(r=>[r.block,r.artifact]):[]),sourceURL));}catch{host.current.textContent=text;}},[text,endpoint,saved,sourceURL]);
+  return <div className="markdown" ref={host}/>;
+});
+const RenderedContent=memo(function RenderedContent({text,presentation}){
+  const host=useRef(null);
+  useLayoutEffect(()=>{
+    const element=host.current;
+    element.classList.remove('structured-rendered','unbound-text');
+    try{
+      if(presentation){
+        element.replaceChildren(renderPresentation(document,presentation,{bare:true}));
+        element.classList.add('structured-rendered');return;
+      }
+    }catch{}
+    element.textContent=text;element.classList.add('unbound-text');
+  },[text,presentation]);
   return <div className="markdown" ref={host}/>;
 });
 function CopyAction({text,label='Copy',...props}){
@@ -248,6 +265,9 @@ function App(){
   const rows=useMemo(()=>timelineRows(liveProjection.entries,{filter,query:find,matches:threadMatches?.query===find.trim()?threadMatches.keys:null}),[liveProjection,filter,find,threadMatches]);
   const identities=useMemo(()=>{const counts=new Map();for(const e of liveProjection.entries){const id=e.message.providerId;counts.set(id,(counts.get(id)??0)+1);}return counts;},[liveProjection.entries]);
   const visible=rows.slice(Math.max(0,rows.length-limit));
+  const livePresentation=useMemo(()=>renderedExcerptPresentation(liveFrame?.renderedTail?.presentation,liveTail),[liveFrame,liveTail]);
+  const extendDisplayed=!!(extendsEvidence&&(livePresentation||!lastEvidence?.presentation));
+  const rawPresentation=useMemo(()=>renderedExcerptPresentation(recovery?.latest?.presentation,recovery?.latest?.text),[recovery?.latest]);
   const showTail=!!(liveProjection.tail&&!extendsEvidence&&!find.trim()&&['all','reading'].includes(filter));
   useLayoutEffect(()=>{const el=viewport.current;if(!el)return;if(prepend.current!=null){el.scrollTop=el.scrollHeight-prepend.current.height+prepend.current.top;prepend.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[rows,limit,selected,liveFrame,renderedEvidence]);
   const displayed=groups.filter(g=>{
@@ -293,11 +313,11 @@ function App(){
       {(data||rawOnly||liveFrame&&!group)&&!error&&<div className="timeline"><div className="timeline-note"><Clock size={14}/><span>{chosen?'Original observation':data?'Merged observations':'Awaiting first archive observation'} · {entries.length} events · {coverage?.revisions??'unknown'} revisions · assets {coverage?.assets??'unknown'}</span></div>
       {visible.length<rows.length&&<button className="load-more" onClick={()=>{const el=viewport.current;prepend.current={height:el.scrollHeight,top:el.scrollTop};setLimit(n=>n+60)}}>Load older · {rows.length-visible.length} more rows</button>}
       {!visible.length&&!rawOnly&&<div className="empty-small">No matching events.</div>}
-      {visible.map(row=>row.kind==='tools'?<WorkGroup key={row.id} row={row} source={group?.source} inspect={inspect} expanded={expanded}/>:row.kind==='activity'?<ActivityEntry key={row.id} entry={row.entries[0]} source={group?.source} inspect={inspect}/>: <React.Fragment key={row.entries[0].message.providerId+':'+row.entries[0].message.role+':'+(identities.get(row.entries[0].message.providerId)>1?row.id:'')}><Message entry={row.entries[0]} source={group?.source} inspect={inspect}/>{!find.trim()&&['all','reading'].includes(filter)&&alignedEvidence.has(row.entries[0].id)&&<section className="message unbound-tail"><div className="message-meta"><span className="speaker">Rendered response</span><small>Saved evidence · identity unverified{alignedEvidence.get(row.entries[0].id).boundary==='tail-end-unverified'?' · end unverified':''}</small></div><div className="unbound-text">{extendsEvidence&&row.entries[0].id===lastVisible?.id?liveTail:alignedEvidence.get(row.entries[0].id).text}</div></section>}</React.Fragment>)}
+      {visible.map(row=>row.kind==='tools'?<WorkGroup key={row.id} row={row} source={group?.source} inspect={inspect} expanded={expanded}/>:row.kind==='activity'?<ActivityEntry key={row.id} entry={row.entries[0]} source={group?.source} inspect={inspect}/>: <React.Fragment key={row.entries[0].message.providerId+':'+row.entries[0].message.role+':'+(identities.get(row.entries[0].message.providerId)>1?row.id:'')}><Message entry={row.entries[0]} source={group?.source} inspect={inspect}/>{!find.trim()&&['all','reading'].includes(filter)&&alignedEvidence.has(row.entries[0].id)&&<section className="message unbound-tail"><div className="message-meta"><span className="speaker">Rendered response</span><small>Saved evidence · identity unverified · {alignedEvidence.get(row.entries[0].id).presentation?'observed structure':'text only'}{alignedEvidence.get(row.entries[0].id).boundary==='tail-end-unverified'?' · end unverified':''}</small></div><RenderedContent text={extendDisplayed&&row.entries[0].id===lastVisible?.id?liveTail:alignedEvidence.get(row.entries[0].id).text} presentation={extendDisplayed&&row.entries[0].id===lastVisible?.id?livePresentation:alignedEvidence.get(row.entries[0].id).presentation}/></section>}</React.Fragment>)}
       {rawOnly&&!recovery&&<p className="notice">Loading saved rendered observations…</p>}
-      {rawOnly&&recovery?.latest&&<section className="message unbound-tail"><div className="message-meta"><span className="speaker">Rendered observation</span><small>Saved · identities unverified{recovery.latest.truncated?' · truncated':''}</small></div><div className="unbound-text">{recovery.latest.text}</div></section>}
+      {rawOnly&&recovery?.latest&&<section className="message unbound-tail"><div className="message-meta"><span className="speaker">Rendered observation</span><small>Saved · identities unverified{recovery.latest.truncated?' · truncated':''}</small></div><RenderedContent text={recovery.latest.text} presentation={rawPresentation}/></section>}
       {path==='merged'&&data&&recovery?.count>0&&!find.trim()&&['all','reading'].includes(filter)&&<div className="timeline-note"><FileText size={13}/><button className="quiet" onClick={inspectRendered}>Inspect {recovery.count} saved raw rendered observations · unverified identities</button></div>}
-      {showTail&&<section className="message unbound-tail"><div className="message-meta"><span className="speaker">New browser text</span><small>Unbound · not archived</small></div><div className="unbound-text">{liveProjection.tail}</div></section>}
+      {showTail&&<section className="message unbound-tail"><div className="message-meta"><span className="speaker">New browser text</span><small>Unbound · not archived</small></div><RenderedContent text={liveProjection.tail} presentation={livePresentation}/></section>}
       <div className="end-note">{visible.length} of {rows.length} rows · Source order preserved{liveFrame&&path==='merged'&&<span role="status"> · {liveProjection.state==='unaligned'?'Connected; new content not aligned':liveProjection.state==='unbound-tail'?'Live browser text':liveFrame.generating?'Generating…':'Connected; no pending update'}{liveFrame.changedAt?' · Last content change '+date(liveFrame.changedAt):''} </span>}</div></div>}
     </div>{(data||liveFrame)&&!atEnd&&<button className="jump" onClick={()=>{follow.current=true;viewport.current.scrollTop=viewport.current.scrollHeight}}><ArrowDown size={16}/> Latest</button>}</main>
     <Inspector value={inspection} onClose={()=>setInspection(null)}/></div>;

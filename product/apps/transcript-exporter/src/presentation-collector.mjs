@@ -1,13 +1,34 @@
 import {artifactBlocks,normalizeAnchor} from '../../../packages/transcript-core/src/rich-source.mjs';
 import {HTML,SVG,SVG_NS,ATTR,safeAttr,validateArtifact,ARTIFACT_MAX_BYTES} from '../../../packages/transcript-core/src/presentation-artifact.mjs';
 import {semanticDigest} from '../../../packages/transcript-core/src/index.mjs';
+import {webURL} from '../../../packages/transcript-core/src/web-url.mjs';
 const omit=new Set('script style link meta iframe object embed canvas video audio input textarea select option form button nav aside header footer template noscript details dialog'.split(' '));
 const roles=new Set('navigation banner contentinfo dialog textbox button menu toolbar search complementary'.split(' '));
 const paint='fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset opacity font-family font-size font-weight font-style text-anchor dominant-baseline stop-color stop-opacity'.split(' ');
-function visible(el,cs){
+export function visible(el,cs){
   return !el.hidden&&el.getAttribute('aria-hidden')!=='true'&&!el.hasAttribute('contenteditable')&&cs.display!=='none'&&cs.visibility==='visible'&&cs.opacity!=='0';
 }
-function excluded(el){return omit.has(el.localName.toLowerCase())||roles.has(el.getAttribute('role'))||el.hasAttribute('contenteditable');}
+export function excluded(el){return omit.has(el.localName.toLowerCase())||roles.has(el.getAttribute('role'))||el.hasAttribute('contenteditable');}
+export function captureHTMLShape(n,cs){
+  const tag=n.localName,win=n.ownerDocument.defaultView,inline=tag!=='br'&&['inline','contents'].includes(cs.display);
+  const out=HTML.has(tag)?tag:inline?'span':'div',attrs={'data-flow':inline?'inline':'block'};
+  if(out==='td'||out==='th')for(const k of ['colspan','rowspan']){const v=n.getAttribute(k);if(v&&/^[1-9][0-9]?$/.test(v))attrs[k]=v;}
+  if(out==='a'){const url=webURL(n.getAttribute('href'));if(url)attrs.href=url;}
+  if(['div','span','section'].includes(out)){
+    if(['grid','inline-grid'].includes(cs.display)){
+      const tracks=cs.gridTemplateColumns?.match(/(?:^|\s)\d+(?:\.\d+)?px(?=\s|$)/g)?.length??0;
+      if(tracks>=1&&tracks<=4)attrs['data-layout']='grid-'+tracks;
+    }else if(['flex','inline-flex'].includes(cs.display)&&cs.flexDirection==='row'&&n.children.length>=2)attrs['data-layout']='row';
+    if(!inline&&parseFloat(cs.borderRadius)>=4&&parseFloat(cs.borderTopWidth)>0&&parseFloat(cs.paddingTop)>=4)attrs['data-surface']='card';
+    const fontSize=parseFloat(cs.fontSize),parent=n.parentElement?win.getComputedStyle(n.parentElement):cs;
+    const parentSize=parseFloat(parent.fontSize);
+    if(fontSize>=24&&fontSize>parentSize*1.15)attrs['data-size']='metric';
+    else if(fontSize>=17&&fontSize>parentSize*1.12)attrs['data-size']='large';
+    else if(fontSize<=12&&fontSize<parentSize)attrs['data-size']='small';
+    if(Number(cs.fontWeight)>=600&&Number(parent.fontWeight)<600)attrs['data-weight']='strong';
+  }
+  return [out,attrs];
+}
 export function captureArtifact(element,anchors){
   const doc=element.ownerDocument,win=doc.defaultView;let count=0;
   function node(n,depth,svg=false){
@@ -41,12 +62,7 @@ export function captureArtifact(element,anchors){
     }
     if(excluded(n)||!visible(n,cs))return null;
     if(tag==='img')throw Error('Image requires a separate materialized attachment');
-    let out=HTML.has(tag)?tag:cs.display==='inline'?'span':'div';
-    if(out==='div'||out==='span'){
-      const weight=Number(cs.fontWeight),parentWeight=Number(n.parentElement?win.getComputedStyle(n.parentElement).fontWeight:400);
-      if(weight>=600&&parentWeight<600)out='strong';
-    }
-    const attrs={};if(out==='td'||out==='th')for(const k of ['colspan','rowspan']){const v=n.getAttribute(k);if(v&&/^[1-9][0-9]?$/.test(v))attrs[k]=v;}
+    const [out,attrs]=captureHTMLShape(n,cs);
     const children=[...n.childNodes].map(child=>node(child,depth+1,false)).filter(x=>x!==null);
     if(!children.length&&!['hr','br'].includes(out))return null;
     return [out,attrs,children];

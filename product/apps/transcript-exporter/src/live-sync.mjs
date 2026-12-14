@@ -48,7 +48,7 @@ export function createLivePublisher({request,getToken,read=liveFrame,now=Date.no
         onload:r=>r.status===200&&(!r.finalUrl||r.finalUrl==='http://127.0.0.1:17383/v1/live')?resolve(r.responseText):reject(Error('Live sync HTTP '+r.status)),
         onerror:()=>reject(Error('Live sync offline')),ontimeout:()=>reject(Error('Live sync timed out')),onabort:()=>reject(Error('Live sync aborted'))}));
       let durable;try{durable=JSON.parse(receipt??'{}').renderedObservation;}catch{}
-      last=key;sentAt=now();status('Connected · '+(frame.renderedTail?'rendered text + ':'')+(frame.source==='observed-stream'?'observed stream':frame.source==='rendered-preview'?'rendered preview':frame.source==='observed-network'?'observed network; live DOM unavailable':'waiting for observed content')+(frame.renderedTail?(durable?.saved?' · rendered observation saved':durable?' · rendered observation not saved: '+durable.reason:' · durability unconfirmed'):''));
+      last=key;sentAt=now();status('Connected · '+(frame.renderedTail?'rendered text + ':'')+(frame.source==='observed-stream'?'observed stream':frame.source==='rendered-preview'?'rendered preview':frame.source==='observed-network'?'observed network; live DOM unavailable':'waiting for observed content')+(frame.renderedTail?(durable?.saved?' · rendered observation saved'+(durable.format==='presentation-v1'?' (structured)':' (text only)'):durable?' · rendered observation not saved: '+durable.reason:' · durability unconfirmed'):''));
     }catch(e){status(String(e.message??e));}finally{busy=false;}
   };
 }
