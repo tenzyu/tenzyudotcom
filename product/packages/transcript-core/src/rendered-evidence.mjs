@@ -1,6 +1,11 @@
 // Rendered evidence is a distinct acquisition record, not a provider message.
 export const EVIDENCE_MAX_TEXT=24000,EVIDENCE_MAX_BYTES=128*1024;
 export const normalizeEvidence=s=>String(s??'').replace(/\s+/gu,' ').trim();
+const disclaimer=/(?:^|\n)\s*(?:ChatGPT は間違えることがあります。(?:重要な情報は確認してください。|ワークスペースのデータはモデルのトレーニングに使用されません。)|ChatGPT can make mistakes\. Check important info\.)\s*$/u;
+export function cleanRenderedExcerpt(text){
+  return text.trim().replace(disclaimer,'').trim().replace(/^(?:(?:思考中|Thinking(?:\.\.\.|…)?|完了しました|Completed)[ \t]*(?:\n|$)\s*)+/u,'').trim();
+}
+
 export function plainPrompt(message){
   if(message?.role!=='user'||!Array.isArray(message.parts)||message.parts.length!==1||message.parts[0].kind!=='markdown'||message.parts[0].availability!=='inline')return null;
   const text=message.parts[0].text;
@@ -24,9 +29,10 @@ export function evidenceAfterPrompt(rendered,prompt){
   }
   if(matches.length!==1)return null;
   // The disclaimer is excluded only when it is a standalone trailing UI line.
-  const raw=lines.slice(matches[0]+1).join('\n').trim().replace(/(?:^|\n)\s*(?:ChatGPT は間違えることがあります。重要な情報は確認してください。|ChatGPT can make mistakes\. Check important info\.)\s*$/u,'').trim();
+  const raw=cleanRenderedExcerpt(lines.slice(matches[0]+1).join('\n'));
   return raw||null;
 }
+export const hasReadableAssistant=message=>message.role==='assistant'&&message.parts.some(p=>['markdown','writing-block','code'].includes(p.kind)&&p.availability==='inline'&&p.text.trim());
 export function evidenceForTimeline(entries,evidence){
   const byAnchor=new Map();
   for(const row of evidence??[]){
@@ -37,9 +43,10 @@ export function evidenceForTimeline(entries,evidence){
     // remains in storage and is still available through the evidence inspector.
     let hasAssistant=false;
     for(let j=i+1;j<entries.length&&entries[j].message.role!=='user';j++){
-      if(entries[j].message.role==='assistant'&&entries[j].message.parts.some(p=>p.kind==='markdown'||p.kind==='writing-block')){hasAssistant=true;break;}
+      if(hasReadableAssistant(entries[j].message)){hasAssistant=true;break;}
     }
-    if(!hasAssistant)byAnchor.set(entries[i].id,row);
+    const text=cleanRenderedExcerpt(row.text);
+    if(!hasAssistant&&text)byAnchor.set(entries[i].id,{...row,text});
   }
   return byAnchor;
 }

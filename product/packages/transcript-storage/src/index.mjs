@@ -106,7 +106,7 @@ export async function archiveUsage(directory){
     }
   }
   await visit(root);
-  const db=await openStore(root);let observations=0,uniqueMessages=0;
-  if(db){try{observations=db.prepare('SELECT count(*) AS n FROM observations').get().n;uniqueMessages=db.prepare('SELECT count(*) AS n FROM messages').get().n;}finally{db.close();}}
-  return {categories,observations,uniqueMessages,databaseBudgetBytes:databaseBudget(),attachmentBudgetBytes:attachmentBudget(),retention:'retain-all; reject new writes when budget is exhausted',totalBytes:Object.values(categories).reduce((n,c)=>n+c.bytes,0),allocatedBytes:Object.values(categories).reduce((n,c)=>n+c.allocatedBytes,0)};
+  const db=await openStore(root);let observations=0,uniqueMessages=0,renderedObservations=0,renderedObservationBytes=0;
+  if(db){try{observations=db.prepare('SELECT count(*) AS n FROM observations').get().n;uniqueMessages=db.prepare('SELECT count(*) AS n FROM messages').get().n;const rendered=db.prepare('SELECT count(*) AS n,coalesce(sum(size),0) AS bytes FROM rendered_observations').get();renderedObservations=rendered.n;renderedObservationBytes=rendered.bytes;}finally{db.close();}}
+  return {categories,observations,uniqueMessages,renderedObservations,renderedObservationBytes,databaseBudgetBytes:databaseBudget(),attachmentBudgetBytes:attachmentBudget(),retention:'retain-all; reject new writes when budget is exhausted',totalBytes:Object.values(categories).reduce((n,c)=>n+c.bytes,0),allocatedBytes:Object.values(categories).reduce((n,c)=>n+c.allocatedBytes,0)};
 }

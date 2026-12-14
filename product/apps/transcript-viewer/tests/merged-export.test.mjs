@@ -46,3 +46,16 @@ test('byte limits and incomplete reads fail without emitting a truncated export'
   await assert.rejects(serializeMergedExport(model,observations,read,{maxBytes:Buffer.byteLength(output)-100}),ProjectionLimit);
   await assert.rejects(serializeMergedExport(model,observations,async function*(){}),/Incomplete/);
 });
+
+test('raw rendered observations and unverified excerpts are exported independently of canonical identities',async()=>{
+  const renderedEvidence={legacy:[],observations:[{key:'obs',text:'unbound'}],excerpts:[{anchorId:'tail',identity:'unverified',text:'answer',sourceObservation:'obs'}]};
+  const result=JSON.parse(await serializeMergedExport(model,observations,read,{renderedEvidence}));
+  assert.deepEqual(result.renderedEvidence,renderedEvidence);
+  assert.equal(result.capture.messageCount,4);
+  assert.equal(Object.keys(result.messages).length,4);
+  const rawOnly={source,title:'Raw',entities:[],active:[],paths:[]};
+  const raw=JSON.parse(await serializeMergedExport(rawOnly,[],read,{renderedEvidence}));
+  assert.equal(raw.coverage.activePath,'partial');
+  assert.deepEqual(raw.messages,{});
+  assert.deepEqual(raw.renderedEvidence,renderedEvidence);
+});

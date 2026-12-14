@@ -12,6 +12,8 @@ import {mergedPathCoverage,serializeMergedExport} from './merged-export.mjs';
 import {attachmentReference,loadAttachment,attachBytes,attachmentInfo} from '../../../packages/transcript-storage/src/attachments.mjs';
 import {getOrganization,setOrganization,getObservation,getMessage,readMessagePayloads,searchMessageKeys,initializeArchive,archiveGeneration,searchIndexStatus,SearchIndexBuilding} from '../../../packages/transcript-storage/src/archive-db.mjs';
 import {listRenderedEvidence} from '../../../packages/transcript-storage/src/rendered-evidence.mjs';
+import {listRenderedObservations,listRenderedOnlyConversations} from '../../../packages/transcript-storage/src/rendered-observations.mjs';
+import {recoverRenderedExcerpts} from '../../../packages/transcript-core/src/rendered-recovery.mjs';
 import {presentationContext,loadPresentation} from '../../../packages/transcript-storage/src/presentation-store.mjs';
 import {findDownloadCandidates,adoptDownload} from '../../../packages/transcript-storage/src/downloads.mjs';
 import {createArchiveScanner,loadArchive,archiveUsage} from '../../../packages/transcript-storage/src/index.mjs';
@@ -57,14 +59,31 @@ export async function startViewer(directory,port=0,{progress}={}){
     scans.set(query,result);tail=result.catch(()=>{});
     return result;
   };
-  function project(index,group,download=false){
+  async function renderedBundle(model){
+    if(model.source.provider!=='chatgpt')return {legacy:[],observations:[],excerpts:[]};
+    const id=model.source.conversationId;
+    const [legacy,observations]=await Promise.all([listRenderedEvidence(directory,id),listRenderedObservations(directory,id)]);
+    const lookup=new Map(model.entities.map(e=>[e.id,e]));
+    const entries=model.active.map(id=>lookup.get(id)).filter(Boolean);
+    return {legacy,observations,excerpts:recoverRenderedExcerpts(entries,observations,model.entities)};
+  }
+  async function renderedRecovery(model){
+    const {legacy,observations,excerpts}=await renderedBundle(model);
+    return {legacy,excerpts,count:observations.length,latest:model.active.length?null:observations.at(-1)??null};
+  }
+  function project(index,group,mode='view'){
     const work=projectionTail.then(async()=>{
       const ordered=[...group.snapshots].sort((a,b)=>Date.parse(a.exportedAt)-Date.parse(b.exportedAt)||a.digest.localeCompare(b.digest));
       const keys=ordered.map(s=>JSON.stringify([s.digest,s.exportedAt]));
       const identity=JSON.stringify(group.source);
       const reusable=cached?.identity===identity&&cached.keys.length<=keys.length&&cached.keys.every((key,i)=>key===keys[i]);
-      const exportBody=projection=>serializeMergedExport(projection.value(),ordered,keys=>readMessagePayloads(index.root,keys));
-      if(reusable&&cached.keys.length===keys.length)return download?exportBody(cached.projection):cached.body;
+      const materialize=async(projection,body)=>{
+        if(mode==='view')return body;
+        const model=projection.value();
+        if(mode==='recovery')return JSON.stringify(await renderedRecovery(model));
+        return serializeMergedExport(model,ordered,keys=>readMessagePayloads(index.root,keys),{renderedEvidence:await renderedBundle(model)});
+      };
+      if(reusable&&cached.keys.length===keys.length)return materialize(cached.projection,cached.body);
       const projection=reusable?cached.projection:createConversationProjection();
       const offset=reusable?cached.keys.length:0;
       cached=null;
@@ -78,7 +97,7 @@ export async function startViewer(directory,port=0,{progress}={}){
       const body=JSON.stringify({...model,historyCoverage});
       if(Buffer.byteLength(body)>128*1024*1024)throw new ProjectionLimit('Conversation exceeds merge budget');
       if(Buffer.byteLength(body)<=32*1024*1024)cached={identity,keys,projection,body};
-      return download?exportBody(projection):body;
+      return materialize(projection,body);
     });
     projectionTail=work.catch(()=>{});
     return work;
@@ -124,7 +143,7 @@ export async function startViewer(directory,port=0,{progress}={}){
         const generation=await archiveGeneration(directory);
         if(!query&&url.searchParams.get('since')===generation)return send(200,'application/json',JSON.stringify({generation,unchanged:true}));
         const index=await reconcile(query);
-        return send(200,'application/json',JSON.stringify({generation,groups:index.groups,invalidFiles:index.invalidFiles}));
+        return send(200,'application/json',JSON.stringify({generation,groups:index.groups,invalidFiles:index.invalidFiles,renderedConversations:await listRenderedOnlyConversations(directory,query)}));
       }
       if(url.pathname==='/api/message'){
         const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'';
@@ -141,6 +160,16 @@ export async function startViewer(directory,port=0,{progress}={}){
         const id=url.searchParams.get('id')??'';
         if(!/^[0-9a-f-]{36}$/i.test(id))return send(404,'text/plain','Not found');
         return send(200,'application/json',JSON.stringify(await listRenderedEvidence(directory,id)));
+      }
+      if(url.pathname==='/api/rendered-observations'||url.pathname==='/api/rendered-recovery'){
+        const id=url.searchParams.get('id')??'';
+        if(!/^[0-9a-f-]{36}$/i.test(id))return send(404,'text/plain','Not found');
+        if(url.pathname==='/api/rendered-observations')return send(200,'application/json',JSON.stringify(await listRenderedObservations(directory,id)));
+        const index=await scanner('',{provider:'chatgpt',conversationId:id}),group=index.groups[0];
+        try{
+          const body=group?await project(index,group,'recovery'):JSON.stringify(await renderedRecovery({source:{provider:'chatgpt',conversationId:id},active:[],entities:[]}));
+          return send(200,'application/json',body);
+        }catch(error){if(error instanceof ProjectionLimit)return send(413,'text/plain','Conversation exceeds merge budget');throw error;}
       }
       if(url.pathname==='/api/presentation'){
         const digest=url.searchParams.get('id')??'',message=url.searchParams.get('message')??'',part=url.searchParams.get('part')??'';
@@ -200,10 +229,18 @@ export async function startViewer(directory,port=0,{progress}={}){
         if(!provider||!id)return send(404,'text/plain','Not found');
         const index=await scanner('',{provider,conversationId:id});
         const group=index.groups[0];
-        if(!group)return send(404,'text/plain','Not found');
         const download=url.pathname==='/api/conversation/export';
         try{
-          const body=await project(index,group,download);
+          if(!group){
+            if(!download||provider!=='chatgpt'||!/^[0-9a-f-]{36}$/i.test(id))return send(404,'text/plain','Not found');
+            const model={source:{provider,conversationId:id},title:'Rendered conversation',active:[],entities:[],paths:[]};
+            const evidence=await renderedBundle(model);
+            if(!evidence.observations.length)return send(404,'text/plain','Not found');
+            model.title=evidence.observations.at(-1).title||model.title;
+            const body=await serializeMergedExport(model,[],async function*(){},{renderedEvidence:evidence});
+            return send(200,'application/json',body,{'Content-Disposition':'attachment; filename="conversation-merged.json"'});
+          }
+          const body=await project(index,group,download?'export':'view');
           return send(200,'application/json',body,download?{'Content-Disposition':'attachment; filename="conversation-merged.json"'}:{});
         }catch(error){
           if(error instanceof ProjectionLimit)return send(413,'text/plain',download?'Merged JSON exceeds export budget; no partial file was produced':'Conversation exceeds merge budget; select an original archive');

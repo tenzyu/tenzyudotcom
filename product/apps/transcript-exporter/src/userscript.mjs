@@ -196,7 +196,7 @@ if(!GM_info.isIncognito){
     const pending=await outbox.count();
     pageProbe=null;document.dispatchEvent(new Event(PROBE_REQUEST));
     alert([
-      'Transcript Archive 0.6.0',
+      'Transcript Archive 0.6.1',
       'Live sync: '+liveStatus,
       'Rendered text: '+presentationStatus,
       'Presentation artifacts: '+artifactStatus,

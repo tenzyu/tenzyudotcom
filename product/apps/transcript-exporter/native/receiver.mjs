@@ -36,7 +36,7 @@ export async function startReceiver({directory,token,port=17383,listenFd=null,id
       try{
         for await(const chunk of req){length+=chunk.length;if(length>LIVE_BYTES+2048){req.destroy();return;}chunks.push(chunk);}
         const frame=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,length)));
-        await putLiveFrame(directory,frame);return send(200,{ok:true});
+        const receipt=await putLiveFrame(directory,frame);return send(200,{ok:true,...receipt});
       }catch{if(!res.destroyed)return send(400,{ok:false,error:'Live frame rejected'});return;}
     }
     if(req.method==='POST'&&url.pathname==='/v1/rendered-evidence'){

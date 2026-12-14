@@ -43,11 +43,12 @@ export function createLivePublisher({request,getToken,read=liveFrame,now=Date.no
     busy=true;
     try{
       const token=await getToken();if(!/^[a-f0-9]{64}$/.test(token)){status('Receiver not paired');return;}
-      await new Promise((resolve,reject)=>request({method:'POST',url:'http://127.0.0.1:17383/v1/live',anonymous:true,redirect:'error',timeout:5000,
+      const receipt=await new Promise((resolve,reject)=>request({method:'POST',url:'http://127.0.0.1:17383/v1/live',anonymous:true,redirect:'error',timeout:5000,
         headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},data:JSON.stringify(frame),
-        onload:r=>r.status===200&&(!r.finalUrl||r.finalUrl==='http://127.0.0.1:17383/v1/live')?resolve():reject(Error('Live sync HTTP '+r.status)),
+        onload:r=>r.status===200&&(!r.finalUrl||r.finalUrl==='http://127.0.0.1:17383/v1/live')?resolve(r.responseText):reject(Error('Live sync HTTP '+r.status)),
         onerror:()=>reject(Error('Live sync offline')),ontimeout:()=>reject(Error('Live sync timed out')),onabort:()=>reject(Error('Live sync aborted'))}));
-      last=key;sentAt=now();status('Connected · '+(frame.renderedTail?'rendered text + ':'')+(frame.source==='observed-stream'?'observed stream':frame.source==='rendered-preview'?'rendered preview':frame.source==='observed-network'?'observed network; live DOM unavailable':'waiting for observed content'));
+      let durable;try{durable=JSON.parse(receipt??'{}').renderedObservation;}catch{}
+      last=key;sentAt=now();status('Connected · '+(frame.renderedTail?'rendered text + ':'')+(frame.source==='observed-stream'?'observed stream':frame.source==='rendered-preview'?'rendered preview':frame.source==='observed-network'?'observed network; live DOM unavailable':'waiting for observed content')+(frame.renderedTail?(durable?.saved?' · rendered observation saved':durable?' · rendered observation not saved: '+durable.reason:' · durability unconfirmed'):''));
     }catch(e){status(String(e.message??e));}finally{busy=false;}
   };
 }

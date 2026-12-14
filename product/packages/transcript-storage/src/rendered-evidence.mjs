@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {openStore,getMessageContext} from './archive-db.mjs';
-import {plainPrompt,evidenceAfterPrompt,EVIDENCE_MAX_TEXT,EVIDENCE_MAX_BYTES} from '../../transcript-core/src/rendered-evidence.mjs';
+import {plainPrompt,evidenceAfterPrompt,cleanRenderedExcerpt,EVIDENCE_MAX_TEXT,EVIDENCE_MAX_BYTES} from '../../transcript-core/src/rendered-evidence.mjs';
 const budget=64*1024*1024,limit=4096;
 const hash=s=>createHash('sha256').update(s).digest('hex');
 export async function putRenderedEvidence(directory,{digest,messageId,rendered},now=new Date().toISOString()){
@@ -18,7 +18,7 @@ export async function putRenderedEvidence(directory,{digest,messageId,rendered},
       // A shorter transient render (virtualization/navigation) cannot destroy
       // previously observed bytes. Conflicting non-extension is rejected rather
       // than silently replacing an observation.
-      if(old&&!text.startsWith(old.text)){
+      if(old&&cleanRenderedExcerpt(old.text)&&!text.startsWith(old.text)){
         db.exec('COMMIT');return {saved:false,reason:'non-extension'};
       }
       const size=Buffer.byteLength(text)+Buffer.byteLength(prompt)+512;

@@ -1,5 +1,6 @@
 import {openStore} from './archive-db.mjs';
 import {createHash} from 'node:crypto';
+import {recordRenderedObservation} from './rendered-observations.mjs';
 export const LIVE_BYTES=256*1024,LIVE_TTL=90000,LIVE_SESSIONS=8;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validateLiveFrame(frame){
@@ -24,11 +25,12 @@ export async function putLiveFrame(directory,frame,now=Date.now()){
     try{
       db.prepare('DELETE FROM live_frames WHERE expires_at<=?').run(now);
       const old=db.prepare('SELECT sequence,payload,changed_at FROM live_frames WHERE session=?').get(value.session);
-      if(old&&old.sequence>=value.sequence){db.exec('COMMIT');return false;}
+      if(old&&old.sequence>=value.sequence){db.exec('COMMIT');return {accepted:false};}
       const changed=old?.payload===value.payload?old.changed_at:now;
       if(!old&&db.prepare('SELECT count(*) AS n FROM live_frames').get().n>=LIVE_SESSIONS)throw Error('Too many live sessions');
       db.prepare('INSERT INTO live_frames VALUES (?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET sequence=excluded.sequence,conversation_id=excluded.conversation_id,changed_at=excluded.changed_at,expires_at=excluded.expires_at,payload=excluded.payload').run(value.session,value.sequence,value.conversationId,changed,now+LIVE_TTL,value.payload);
-      db.exec('COMMIT');return true;
+      const renderedObservation=recordRenderedObservation(db,{...JSON.parse(value.payload),session:value.session,sequence:value.sequence},now);
+      db.exec('COMMIT');return {accepted:true,renderedObservation};
     }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
   }finally{db.close();}
 }

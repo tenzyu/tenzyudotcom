@@ -76,3 +76,17 @@ test('presentation is authorized, revision bound, deduplicated and inert',async 
   const refs=await presentationContext(dir,digest,'m0',0);
   assert.deepEqual(await loadPresentation(dir,refs[0].reference),artifact);
 });
+
+test('receiver acknowledges identity-free durable rendered content without creating provider messages',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'transcript-rendered-receiver-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const token='a'.repeat(64),server=await startReceiver({directory:dir,token,port:0});t.after(()=>new Promise(r=>server.close(r)));
+  const url='http://127.0.0.1:'+server.address().port+'/v1/live';
+  const frame={session:'00000000-0000-4000-8000-000000000001',conversationId:'00000000-0000-4000-8000-000000000009',sequence:1,title:'Rendered',source:'waiting',generating:false,rows:[],renderedTail:{text:'Prompt\nFull response',truncated:false}};
+  const send=secret=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(frame)});
+  assert.equal((await send('b'.repeat(64))).status,403);
+  const receipt=await (await send(token)).json();
+  assert.equal(receipt.renderedObservation.saved,true);
+  const {listRenderedObservations}=await import('../../../packages/transcript-storage/src/rendered-observations.mjs');
+  assert.equal((await listRenderedObservations(dir,frame.conversationId))[0].text,frame.renderedTail.text);
+  assert.equal((await scanArchive(dir)).groups.length,0);
+});

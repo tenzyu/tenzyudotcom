@@ -13,7 +13,7 @@ const boundary=(observations,key,latest=false)=>{
 
 // Export the durable active path, not the UI preview or all historical branches.
 // readPayloads yields integrity-checked JSON bytes in the requested key order.
-export async function serializeMergedExport(model,observations,readPayloads,{maxBytes=maxExportBytes,exportedAt=new Date().toISOString()}={}){
+export async function serializeMergedExport(model,observations,readPayloads,{maxBytes=maxExportBytes,exportedAt=new Date().toISOString(),renderedEvidence={legacy:[],observations:[],excerpts:[]}}={}){
   const byId=new Map(model.entities.map(e=>[e.id,e]));
   const entries=model.active.map(id=>{
     const e=byId.get(id);
@@ -25,7 +25,7 @@ export async function serializeMergedExport(model,observations,readPayloads,{max
     createdAt:boundary(observations,'createdAt'),updatedAt:boundary(observations,'updatedAt',true),exportedAt,
     capture:{method:'derived-merge',freshness:'unverified',observationCount:observations.length,messageCount:entries.length},
     coverage:{activePath:mergedPathCoverage(model,observations),revisions:'excluded',assets:'reference-only'},
-    activePath,revisions:[],provenance:Object.fromEntries(entries.map((e,i)=>[activePath[i],e.observations.at(-1)]))};
+    activePath,revisions:[],renderedEvidence,provenance:Object.fromEntries(entries.map((e,i)=>[activePath[i],e.observations.at(-1)]))};
   const prefix=JSON.stringify(header).slice(0,-1)+',"messages":{',suffix='}}\n';
   let bytes=Buffer.byteLength(prefix)+Buffer.byteLength(suffix),i=0;
   const chunks=[prefix];
