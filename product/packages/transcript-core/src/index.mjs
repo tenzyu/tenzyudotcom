@@ -72,9 +72,12 @@ export function semanticPayload(s) {
   const {id,exportedAt,...rest}=s;
   return stableJson(rest);
 }
-export async function semanticDigest(s) {
-  const hash=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(semanticPayload(s)));
+export async function sha256Text(text) {
+  const hash=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
   return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+}
+export async function semanticDigest(s) {
+  return sha256Text(semanticPayload(s));
 }
 
 export const isConversationMessage=m=>m.role!=='tool'&&!m.parts.some(p=>p.kind==='tool-call'||p.kind==='commentary');

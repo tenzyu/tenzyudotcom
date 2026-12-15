@@ -105,7 +105,7 @@ See [Firefox acceptance](../../../.github/workflows/firefox-runtime.yml) for bro
 
 ## Presentation artifacts
 
-Rendered rich blocks are collected only when their literal anchors uniquely match a saved source block. Open the original conversation to collect older artifacts. The receiver validates and stores the inert presentation in the same CAS as attachments. No extra provider requests are issued.
+Rendered rich blocks are collected only when their literal anchors uniquely match a saved source block. Open the original conversation to collect older artifacts. The receiver validates and stores the inert presentation in the same CAS as attachments. No extra provider requests are issued. The collector keys each block by the SHA-256 identity of its provider message, part position and exact source text, plus the block index. Candidate caching is weakly keyed by the archive-owned snapshot; acknowledged blocks retain only compact keys, not copies of the response text. Rebuild the userscript (0.6.5) to apply this change. Archive and receiver formats are unchanged.
 
 Explicit completed stream messages are queued immediately, even if the transport later closes without a terminal marker. The receiver can also preserve a bounded rendered excerpt after a unique, durably identified user prompt. This evidence has distinct provenance and does not claim provider identity or completion. No provider requests or reloads are issued by the exporter.
 
