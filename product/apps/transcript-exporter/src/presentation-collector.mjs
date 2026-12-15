@@ -1,6 +1,6 @@
 import {artifactBlocks,normalizeAnchor} from '../../../packages/transcript-core/src/rich-source.mjs';
 import {HTML,SVG,SVG_NS,ATTR,safeAttr,validateArtifact,ARTIFACT_MAX_BYTES} from '../../../packages/transcript-core/src/presentation-artifact.mjs';
-import {semanticDigest} from '../../../packages/transcript-core/src/index.mjs';
+import {semanticDigest,sha256Text} from '../../../packages/transcript-core/src/index.mjs';
 import {webURL} from '../../../packages/transcript-core/src/web-url.mjs';
 const omit=new Set('script style link meta iframe object embed canvas video audio input textarea select option form button nav aside header footer template noscript details dialog'.split(' '));
 const roles=new Set('navigation banner contentinfo dialog textbox button menu toolbar search complementary'.split(' '));
@@ -111,20 +111,25 @@ export function matchArtifact(root,anchors,index=indexAnchors(root,anchors)){
   for(let i=1;i<ordered.length;i++)if(!(ordered[i-1][0].compareDocumentPosition(ordered[i][0])&4))return null;
   return common;
 }
-function candidates(snapshot){
+export async function presentationCandidates(snapshot){
   const result=[];
   for(const messageId of snapshot.activePath){
     const m=snapshot.messages[messageId];if(m?.role!=='assistant')continue;
     for(const [part,p] of m.parts.entries()){
       if(!['markdown','writing-block'].includes(p.kind)||p.availability!=='inline')continue;
-      for(const b of artifactBlocks(p.text))result.push({messageId,part,block:b.index,anchors:b.anchors,key:JSON.stringify([m.providerId,part,b.index,p.text])});
+      const blocks=artifactBlocks(p.text);if(!blocks.length)continue;
+      // One content identity per part, not a copy of the entire source per
+      // block. JSON preserves exact string identity, including lone surrogates.
+      const partDigest=await sha256Text(JSON.stringify([m.providerId,part,p.text]));
+      for(const b of blocks)result.push({messageId,part,block:b.index,anchors:b.anchors,key:partDigest+':'+b.index});
     }
   }
   const counts=new Map();for(const b of result){const k=JSON.stringify([...b.anchors].sort());counts.set(k,(counts.get(k)??0)+1);}
   return result.filter(b=>counts.get(JSON.stringify([...b.anchors].sort()))===1).slice(-256);
 }
 export function createPresentationCollector({request,getToken,status=()=>{}}){
-  let running=false,previous=null,blocks=[],saved=new Set(),scope='';
+  const candidateCache=new WeakMap();
+  let running=false,saved=new Set(),scope='';
   function http(opts){return new Promise((resolve,reject)=>request({...opts,anonymous:true,redirect:'error',timeout:15000,
     onload:r=>{if(r.status!==200||r.finalUrl&&r.finalUrl!==opts.url)return reject(Error('Artifact HTTP '+r.status));try{resolve(JSON.parse(r.responseText));}catch{reject(Error('Invalid artifact receipt'));}},
     onerror:()=>reject(Error('Artifact receiver unavailable')),ontimeout:()=>reject(Error('Artifact timeout')),onabort:()=>reject(Error('Artifact aborted'))}));}
@@ -133,7 +138,11 @@ export function createPresentationCollector({request,getToken,status=()=>{}}){
     running=true;
     try{
       if(scope!==snapshot.source.conversationId){scope=snapshot.source.conversationId;saved=new Set();}
-      if(previous!==snapshot){previous=snapshot;blocks=candidates(snapshot);}
+      // The archive owns snapshot lifetime. A collector must not keep the
+      // previous conversation alive merely to avoid rescanning an active one.
+      let blocks=candidateCache.get(snapshot);
+      if(!blocks){blocks=await presentationCandidates(snapshot);candidateCache.set(snapshot,blocks);}
+      if(!stillCurrent())return;
       const roots=[...document.querySelectorAll('main,[role="main"]')].filter(el=>!el.parentElement?.closest('main,[role="main"]'));
       if(roots.length!==1||!stillCurrent())return;
       const pending=blocks.filter(b=>!saved.has(b.key));
